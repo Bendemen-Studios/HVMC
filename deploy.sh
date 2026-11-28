@@ -8,8 +8,7 @@ umask 077
 
 readonly REPO_URL_DEFAULT="https://github.com/Bendemen-Studios/HVMC.git"
 readonly APP_ROOT_DEFAULT="/opt/hvmc-account-pool"
-readonly APP_DIR_NAME="app"
-readonly SERVICE_NAME="hvmc-account-pool"
+readonly SERVICE_NAME_DEFAULT="hvmc-account-pool"
 readonly BACKUP_ROOT_DEFAULT="/var/backups/hvmc-account-pool"
 
 log() {
@@ -51,14 +50,14 @@ fi
 readonly REPO_URL="${HVMC_REPO_URL:-$REPO_URL_DEFAULT}"
 readonly BRANCH="${HVMC_BRANCH:-main}"
 readonly APP_ROOT="${HVMC_APP_ROOT:-$APP_ROOT_DEFAULT}"
-readonly APP_DIR="$APP_ROOT/$APP_DIR_NAME"
+readonly APP_DIR="$APP_ROOT/app"
 readonly BACKUP_ROOT="${HVMC_BACKUP_ROOT:-$BACKUP_ROOT_DEFAULT}"
-readonly SERVICE="${HVMC_SERVICE:-$SERVICE_NAME}"
+readonly SERVICE="${HVMC_SERVICE:-$SERVICE_NAME_DEFAULT}"
 readonly TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 readonly BACKUP_DIR="$BACKUP_ROOT/$TIMESTAMP"
 readonly PREVIOUS_APP="$APP_ROOT/app.previous.$TIMESTAMP"
 
-for command_name in git node npm systemctl tar cp mv install curl; do
+for command_name in git node npm systemctl tar cp mv install curl find sed tail; do
   require_command "$command_name"
 done
 
@@ -69,45 +68,55 @@ systemctl cat "$SERVICE" >/dev/null 2>&1 || die "systemd service '$SERVICE' is n
 
 TMP_DIR="$(mktemp -d /tmp/hvmc-deploy.XXXXXX)"
 STAGE_DIR="$APP_ROOT/.app.staging.$TIMESTAMP"
-ROLLBACK_NEEDED=0
-DEPLOYED=0
+SERVICE_STOPPED=0
+DB_EXISTED_BEFORE=0
+DB_BACKUP_READY=0
 
 cleanup() {
   rm -rf -- "$TMP_DIR"
-  if [[ -d "$STAGE_DIR" ]]; then
-    rm -rf -- "$STAGE_DIR"
-  fi
+  [[ ! -d "$STAGE_DIR" ]] || rm -rf -- "$STAGE_DIR"
 }
-trap cleanup EXIT
 
 rollback() {
-  local reason="$1"
-  log "Deployment failed: $reason"
+  log "An error occurred during deployment; restoring the previous release."
+  systemctl stop "$SERVICE" || true
 
-  if [[ "$DEPLOYED" -eq 1 ]]; then
-    systemctl stop "$SERVICE" || true
-    if [[ -d "$PREVIOUS_APP" ]]; then
-      rm -rf -- "$APP_DIR"
-      mv -- "$PREVIOUS_APP" "$APP_DIR"
-      log "Previous application files restored."
-    fi
-
-    if [[ -d "$BACKUP_DIR/database" ]]; then
-      while IFS= read -r -d '' backup_file; do
-        local original_path="${backup_file#"$BACKUP_DIR/database/"}"
-        mkdir -p -- "$(dirname -- "$original_path")"
-        cp -a -- "$backup_file" "$original_path"
-      done < <(find "$BACKUP_DIR/database" -type f -print0)
-      log "Database backup files restored."
-    fi
-
-    if [[ -f "$BACKUP_DIR/hvmc-account-pool.service" ]]; then
-      install -m 0644 "$BACKUP_DIR/hvmc-account-pool.service" "/etc/systemd/system/$SERVICE.service"
-      systemctl daemon-reload || true
-    fi
-    systemctl start "$SERVICE" || true
+  if [[ -d "$PREVIOUS_APP" ]]; then
+    rm -rf -- "$APP_DIR"
+    mv -- "$PREVIOUS_APP" "$APP_DIR"
+    log "Previous application files restored."
   fi
+
+  if [[ "$DB_BACKUP_READY" -eq 1 ]]; then
+    mkdir -p -- "$(dirname -- "$DB_PATH")"
+    rm -f -- "$DB_PATH" "$DB_PATH-wal" "$DB_PATH-shm"
+    cp -a -- "$BACKUP_DIR/database/db.sqlite" "$DB_PATH"
+    [[ ! -f "$BACKUP_DIR/database/db.sqlite-wal" ]] || cp -a -- "$BACKUP_DIR/database/db.sqlite-wal" "$DB_PATH-wal"
+    [[ ! -f "$BACKUP_DIR/database/db.sqlite-shm" ]] || cp -a -- "$BACKUP_DIR/database/db.sqlite-shm" "$DB_PATH-shm"
+    log "SQLite database restored."
+  elif [[ "$DB_EXISTED_BEFORE" -eq 0 ]]; then
+    rm -f -- "$DB_PATH" "$DB_PATH-wal" "$DB_PATH-shm"
+  fi
+
+  if [[ -f "$BACKUP_DIR/hvmc-account-pool.service" ]]; then
+    install -m 0644 "$BACKUP_DIR/hvmc-account-pool.service" "/etc/systemd/system/$SERVICE.service"
+    systemctl daemon-reload || true
+  fi
+
+  systemctl start "$SERVICE" || true
+  SERVICE_STOPPED=0
 }
+
+on_exit() {
+  local exit_code="$1"
+  trap - EXIT
+  if [[ "$exit_code" -ne 0 && "$SERVICE_STOPPED" -eq 1 ]]; then
+    rollback
+  fi
+  cleanup
+  exit "$exit_code"
+}
+trap 'on_exit $?' EXIT
 
 log "Preparing update from $REPO_URL (branch: $BRANCH)"
 log "Installation: $APP_DIR"
@@ -136,30 +145,26 @@ cp -a "$SOURCE_SERVER/." "$STAGE_DIR/"
   npm test
 )
 
-# Read DB_PATH from the dotenv file without sourcing/evaluating it as shell code.
+# Read DB_PATH from dotenv without sourcing/evaluating it as shell code.
 DB_PATH="$(sed -nE 's/^DB_PATH=(.*)$/\1/p' "$APP_ROOT/.env" | tail -n 1)"
 DB_PATH="${DB_PATH%\"}"
 DB_PATH="${DB_PATH#\"}"
 DB_PATH="${DB_PATH%\'}"
 DB_PATH="${DB_PATH#\'}"
 DB_PATH="${DB_PATH:-$APP_ROOT/data/hvmc-pool.db}"
-
-log "Pre-deployment checks passed. Creating backup before stopping the service."
-tar -czf "$BACKUP_DIR/installation.tar.gz" -C "$(dirname "$APP_ROOT")" "$(basename "$APP_ROOT")"
-
-# If the configured database is outside APP_ROOT, include it and its SQLite
-# sidecar files in the backup as well.
 [[ "$DB_PATH" == /* ]] || die "DB_PATH must be an absolute path. Current value: $DB_PATH"
+
+log "Pre-deployment checks passed. Creating installation backup."
+tar -czf "$BACKUP_DIR/installation.tar.gz" -C "$(dirname "$APP_ROOT")" "$(basename "$APP_ROOT")"
 
 if [[ -f "/etc/systemd/system/$SERVICE.service" ]]; then
   cp -a "/etc/systemd/system/$SERVICE.service" "$BACKUP_DIR/hvmc-account-pool.service"
 fi
 
-log "Stopping $SERVICE..."
+log "Stopping $SERVICE so SQLite can be backed up safely..."
 systemctl stop "$SERVICE"
 SERVICE_STOPPED=1
 
-# Copy the database after stopping Node so SQLite WAL data is no longer changing.
 if [[ -f "$DB_PATH" ]]; then
   DB_EXISTED_BEFORE=1
   mkdir -p "$BACKUP_DIR/database"
@@ -169,6 +174,7 @@ if [[ -f "$DB_PATH" ]]; then
       cp -a "$DB_PATH$suffix" "$BACKUP_DIR/database/db.sqlite$suffix"
     fi
   done
+  DB_BACKUP_READY=1
 fi
 
 mv -- "$APP_DIR" "$PREVIOUS_APP"
@@ -178,18 +184,15 @@ install -m 0644 "$APP_DIR/hvmc-account-pool.service" "/etc/systemd/system/$SERVI
 systemctl daemon-reload
 
 log "Starting updated service..."
-if ! systemctl restart "$SERVICE"; then
-  die "systemd could not restart the service; automatic rollback will run."
-fi
+systemctl restart "$SERVICE"
 SERVICE_STOPPED=0
 
-# Read PORT from .env without executing the file.
 PORT="$(sed -nE 's/^PORT=([0-9]+)$/\1/p' "$APP_ROOT/.env" | tail -n 1)"
 PORT="${PORT:-8080}"
 
 HEALTH_OK=0
 for attempt in $(seq 1 20); do
-  if curl --silent --show-error --fail --max-time 3 "http://127.0.0.1:$PORT/admin" >/dev/null 2>&1; then
+  if curl --silent --fail --max-time 3 "http://127.0.0.1:$PORT/admin" >/dev/null 2>&1; then
     HEALTH_OK=1
     break
   fi
@@ -200,8 +203,8 @@ if [[ "$HEALTH_OK" -ne 1 ]]; then
   SERVICE_STOPPED=1
   die "Health check failed at http://127.0.0.1:$PORT/admin; automatic rollback will run."
 fi
-rm -rf -- "$PREVIOUS_APP"
 
+rm -rf -- "$PREVIOUS_APP"
 log "Update completed successfully."
 log "Service: $SERVICE"
 log "Health check: http://127.0.0.1:$PORT/admin"
