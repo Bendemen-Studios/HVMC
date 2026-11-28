@@ -7,6 +7,7 @@ on:
       - 'launcher/**'
       - 'server/**'
       - 'HVMCUpdater.ps1'
+      - 'android/**'
       - '.github/workflows/quality.yml'
   pull_request:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - 'launcher/**'
       - 'server/**'
       - 'HVMCUpdater.ps1'
+      - 'android/**'
       - '.github/workflows/**'
   workflow_dispatch:
 
@@ -97,3 +99,51 @@ jobs:
             throw 'HVMCUpdater.ps1 contains PowerShell syntax errors.'
           }
           Write-Host 'HVMCUpdater.ps1 syntax is valid.'
+
+
+  android-preview:
+    name: Chromebook Android preview APK
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      AMETHYST_DIR: ${{ runner.temp }}/hvmc-amethyst-android
+      OUTPUT_DIR: ${{ github.workspace }}/artifacts/chromebook-preview
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Clone pinned Amethyst source
+        shell: bash
+        run: |
+          git clone --no-checkout https://github.com/AngelAuraMC/Amethyst-Android.git "$AMETHYST_DIR"
+          git -C "$AMETHYST_DIR" fetch --depth 1 origin 9423d6054115767b56de7ed0b83ed18fc1eba3c2
+          git -C "$AMETHYST_DIR" checkout --detach 9423d6054115767b56de7ed0b83ed18fc1eba3c2
+          git -C "$AMETHYST_DIR" submodule sync --recursive
+          git -C "$AMETHYST_DIR" submodule update --init --recursive
+      - name: Download upstream multi-architecture Java 8 component
+        uses: dawidd6/action-download-artifact@v9
+        with:
+          workflow: build.yml
+          path: ${{ runner.temp }}/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
+          workflow_conclusion: completed
+          repo: AngelAuraMC/angelauramc-openjdk-build
+          branch: buildjre8
+          name: jre8-pojav
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.1"
+          validate-wrappers: false
+      - name: Build HVMC Chromebook APK
+        run: bash android/build-hvmc-preview.sh
+      - name: Upload APK and provenance
+        uses: actions/upload-artifact@v4
+        with:
+          name: HVMC-Chromebook-Preview
+          path: artifacts/chromebook-preview/*
+          if-no-files-found: error
+          retention-days: 14
