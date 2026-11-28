@@ -2,9 +2,6 @@ name: HVMC CI
 
 on:
   push:
-    branches:
-      - main
-      - "fix/actionlint-validation"
   pull_request:
     branches:
       - main
