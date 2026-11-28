@@ -1,7 +1,10 @@
 name: HVMC CI
 
 on:
-  push: {}
+  push:
+    branches:
+      - main
+      - "fix/quality-updater-cleanup"
   pull_request:
     branches:
       - main
