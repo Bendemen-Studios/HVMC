@@ -44,3 +44,8 @@ De eerdere Crostini-proef is verwijderd uit de releasepipeline en geldt niet als
 - [Google: Android-apps implementeren op ChromeOS](https://support.google.com/chrome/a/answer/7131624)
 - [Google: privé-Android-apps publiceren](https://support.google.com/googleplay/android-developer/answer/9874937)
 - [Google: privé-Android-apps toevoegen via de Admin Console](https://knowledge.workspace.google.com/admin/devices/manage-private-android-apps-in-google-play)
+
+
+## Android-client development
+
+The current Android implementation and preview-build status are tracked in [android/README.md](../android/README.md). The preview APK is built by the GitHub Actions workflow [Chromebook Android preview](../.github/workflows/chromebook-preview.yml). It is a debug-only technical preview and is not approved for school deployment.
