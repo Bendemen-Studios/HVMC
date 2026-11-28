@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Builds a clearly labelled HVMC preview from a pinned Amethyst source revision.
-# This is not a production launcher: HVMC account-pool integration is not yet present.
+# Builds an experimental HVMC Android client from a pinned Amethyst source revision.
+# Account-pool authorization and lease injection are included; this is not yet production-ready.
 
 readonly UPSTREAM_URL="https://github.com/AngelAuraMC/Amethyst-Android.git"
 readonly UPSTREAM_COMMIT="9423d6054115767b56de7ed0b83ed18fc1eba3c2"
