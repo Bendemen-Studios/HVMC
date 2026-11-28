@@ -242,7 +242,9 @@ function getAdminPrincipal(req) {
 
   for (const token of candidates) {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const session = sessions.get(token) || db.prepare(
+    // Always consult SQLite so disabling an organization admin or changing
+    // their role revokes existing sessions immediately, including cached ones.
+    const session = db.prepare(
       'SELECT username,role,organization_id AS organizationId,expires_at AS expiresAt FROM admin_sessions WHERE token_hash=?'
     ).get(tokenHash);
     if (!session) continue;
@@ -258,7 +260,6 @@ function getAdminPrincipal(req) {
       organizationId: session.organizationId == null ? null : Number(session.organizationId),
       expiresAt
     };
-    sessions.set(token, principal);
     return principal;
   }
   return null;
