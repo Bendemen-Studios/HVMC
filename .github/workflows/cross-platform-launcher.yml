@@ -2,7 +2,7 @@ name: Cross-platform launcher CI
 
 on:
   push:
-    branches: [cross-platform-development]
+    branches: [cross-platform-development, feat/chromebook-amethyst-build-preview]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -156,11 +156,11 @@ jobs:
 
   changed_paths:
     name: Detect Android client changes
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
       android: ${{ steps.filter.outputs.android }}
     steps:
+      - uses: actions/checkout@v4
       - uses: dorny/paths-filter@v3
         id: filter
         with:
