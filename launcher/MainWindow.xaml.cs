@@ -501,7 +501,7 @@ public partial class MainWindow : Window
         Exception? lastException = null;
         var logPath = Path.Combine(_root, "minecraft-download.log");
 
-        WriteMinecraftDownloadLog($"=== Minecraft download/install gestart: {MinecraftVersion} ===");
+        WriteMinecraftDownloadLog($"=== Minecraft download/install gestart: {_minecraftVersion} ===");
 
         for (var attempt = 1; attempt <= 3; attempt++)
         {
