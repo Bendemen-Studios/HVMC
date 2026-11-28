@@ -45,7 +45,7 @@ main{position:relative;max-width:1180px;width:100%;margin:0 auto;padding:34px 20
     <textarea id="releaseNotes" rows="2" placeholder="Wijzigingen / opmerkingen (optioneel)" style="width:100%;margin-top:10px;background:#fff;color:var(--ink);border:1px solid #cfc6b2;border-radius:12px;padding:12px;font:inherit"></textarea>
     <div class="row" style="margin-top:10px"><button id="createReleaseBtn">Release klaarzetten ter goedkeuring</button><button id="refreshReleasesBtn" class="secondary">Updates vernieuwen</button></div>
     <div id="releaseMsg" class="msg"></div>
-    <div class="row" style="margin-top:14px"><input id="githubReleaseSearch" placeholder="Zoek oudere GitHub-versies, tags of commits…" style="flex:1"><button id="githubPullBtn" class="secondary">GitHub ophalen</button></div>
+    <div class="row" style="margin-top:14px"><input id="githubReleaseSearch" placeholder="Zoek oudere GitHub-versies, tags of commits…" style="flex:1"><button id="githubPullBtn" class="secondary">GitHub ophalen</button><button id="restoreLatestBtn" type="button">Herstel nieuwste versie</button></div>
     <div id="githubReleaseMsg" class="msg">Laatste 5 versies van GitHub verschijnen hier.</div>
     <div id="githubReleaseGrid" class="github-grid"></div>
     <div class="row" style="margin-top:18px"><input id="releaseHistorySearch" placeholder="Zoek in releasegeschiedenis…" style="flex:1"><button id="refreshReleasesBtn2" class="secondary">Geschiedenis vernieuwen</button></div>
@@ -79,6 +79,21 @@ async function loadGithubReleases(){
     $('githubReleaseMsg').textContent=githubCandidates.length+' GitHub-versies gevonden. Kies een versie om deze direct actief te maken.';
   }catch(e){$('githubReleaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
   finally{$('githubPullBtn').disabled=false}
+}
+async function restoreLatestVersion(){
+  const channel=$('releaseChannel').value;
+  const button=$('restoreLatestBtn');
+  button.disabled=true;
+  try{
+    await loadGithubReleases();
+    if(!githubCandidates.length)throw Error('Geen geschikte GitHub-versie gevonden.');
+    const latest=githubCandidates[0];
+    if(latest.channel!==channel)throw Error('De opgehaalde versie hoort bij een ander updatekanaal.');
+    const label=channel==='launcher'?'Launcher v'+latest.version:'modpackcommit '+latest.sourceRef.slice(0,8);
+    if(!confirm('De nieuwste beschikbare GitHub-versie ('+label+') weer actief maken? Alle clients die updaten krijgen dan deze versie aangeboden.'))return;
+    await selectGithubRelease(0);
+  }catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
+  finally{button.disabled=false}
 }
 async function selectGithubRelease(index){
   const item=githubCandidates[index];if(!item)return;
@@ -127,7 +142,7 @@ async function unlink(id){if(!confirm('Microsoft-koppeling verwijderen?'))return
 async function removeA(id,busy){if(busy)return alert('Geef het account eerst vrij.');if(!confirm('Accountslot definitief verwijderen?'))return;try{await api('/v1/admin/accounts/'+id,{method:'DELETE'});load()}catch(e){alert(e.message)}}
 async function resetAll(){if(!confirm('Alle leases én Microsoft-koppelingen resetten?'))return;try{await api('/v1/admin/reset-mapping',{method:'POST',body:'{}'});load()}catch(e){alert(e.message)}}
 async function logout(){const old=session;session='';challengeId='';localStorage.removeItem('hvmc_admin_session');sessionStorage.removeItem('hvmc_admin_challenge');if(old)try{await fetch('/v1/admin/logout',{method:'POST',headers:{authorization:'Bearer '+old}})}catch{}showLogin()}
-$('loginBtn').onclick=login;$('forgotPasswordBtn').onclick=()=>{location.href='/profile'};$('sendEmailBtn').onclick=sendEmailCode;$('verifyEmailBtn').onclick=verifyEmailCode;$('backToLoginBtn').onclick=backToLogin;$('addBtn').onclick=addAccount;$('refresh').onclick=load;$('createReleaseBtn').onclick=createRelease;$('refreshReleasesBtn').onclick=loadReleases;$('githubPullBtn').onclick=loadGithubReleases;$('refreshReleasesBtn2').onclick=loadReleases;$('releaseHistorySearch').addEventListener('input',loadReleases);$('releaseChannel').addEventListener('change',()=>{loadGithubReleases();loadReleases()});$('githubReleaseSearch').addEventListener('keydown',e=>{if(e.key==='Enter')loadGithubReleases()});if($('reset')) $('reset').onclick=resetAll;$('logout').onclick=logout;
+$('loginBtn').onclick=login;$('forgotPasswordBtn').onclick=()=>{location.href='/profile'};$('sendEmailBtn').onclick=sendEmailCode;$('verifyEmailBtn').onclick=verifyEmailCode;$('backToLoginBtn').onclick=backToLogin;$('addBtn').onclick=addAccount;$('refresh').onclick=load;$('createReleaseBtn').onclick=createRelease;$('refreshReleasesBtn').onclick=loadReleases;$('githubPullBtn').onclick=loadGithubReleases;$('restoreLatestBtn').onclick=restoreLatestVersion;$('refreshReleasesBtn2').onclick=loadReleases;$('releaseHistorySearch').addEventListener('input',loadReleases);$('releaseChannel').addEventListener('change',()=>{loadGithubReleases();loadReleases()});$('githubReleaseSearch').addEventListener('keydown',e=>{if(e.key==='Enter')loadGithubReleases()});if($('reset')) $('reset').onclick=resetAll;$('logout').onclick=logout;
 $('password').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('emailCode').addEventListener('keydown',e=>{if(e.key==='Enter')verifyEmailCode()});
 if(session){showApp();load().then(loadGithubReleases)}else{sessionStorage.removeItem('hvmc_admin_challenge');challengeId=''}
 </script>
