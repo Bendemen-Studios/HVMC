@@ -149,22 +149,7 @@ tar -czf "$BACKUP_DIR/installation.tar.gz" -C "$(dirname "$APP_ROOT")" "$(basena
 
 # If the configured database is outside APP_ROOT, include it and its SQLite
 # sidecar files in the backup as well.
-case "$DB_PATH" in
-  /*)
-    if [[ "$DB_PATH" != "$APP_ROOT/"* && -f "$DB_PATH" ]]; then
-      mkdir -p "$BACKUP_DIR/database/$(dirname "$DB_PATH")"
-      cp -a "$DB_PATH" "$BACKUP_DIR/database/$DB_PATH"
-      for suffix in -wal -shm; do
-        if [[ -f "$DB_PATH$suffix" ]]; then
-          cp -a "$DB_PATH$suffix" "$BACKUP_DIR/database/$DB_PATH$suffix"
-        fi
-      done
-    fi
-    ;;
-  *)
-    die "DB_PATH must be an absolute path. Current value: $DB_PATH"
-    ;;
-esac
+[[ "$DB_PATH" == /* ]] || die "DB_PATH must be an absolute path. Current value: $DB_PATH"
 
 if [[ -f "/etc/systemd/system/$SERVICE.service" ]]; then
   cp -a "/etc/systemd/system/$SERVICE.service" "$BACKUP_DIR/hvmc-account-pool.service"
@@ -172,30 +157,30 @@ fi
 
 log "Stopping $SERVICE..."
 systemctl stop "$SERVICE"
+SERVICE_STOPPED=1
 
 # Copy the database after stopping Node so SQLite WAL data is no longer changing.
 if [[ -f "$DB_PATH" ]]; then
   mkdir -p "$BACKUP_DIR/database"
-  cp -a "$DB_PATH" "$BACKUP_DIR/database/$(basename "$DB_PATH")"
+  cp -a "$DB_PATH" "$BACKUP_DIR/database/db.sqlite"
   for suffix in -wal -shm; do
     if [[ -f "$DB_PATH$suffix" ]]; then
-      cp -a "$DB_PATH$suffix" "$BACKUP_DIR/database/$(basename "$DB_PATH")$suffix"
+      cp -a "$DB_PATH$suffix" "$BACKUP_DIR/database/db.sqlite$suffix"
     fi
   done
 fi
 
 mv -- "$APP_DIR" "$PREVIOUS_APP"
 mv -- "$STAGE_DIR" "$APP_DIR"
-DEPLOYED=1
 
 install -m 0644 "$APP_DIR/hvmc-account-pool.service" "/etc/systemd/system/$SERVICE.service"
 systemctl daemon-reload
 
 log "Starting updated service..."
 if ! systemctl restart "$SERVICE"; then
-  rollback "systemd could not restart the service."
-  die "Update rolled back. Previous version restored."
+  die "systemd could not restart the service; automatic rollback will run."
 fi
+SERVICE_STOPPED=0
 
 # Read PORT from .env without executing the file.
 PORT="$(sed -nE 's/^PORT=([0-9]+)$/\1/p' "$APP_ROOT/.env" | tail -n 1)"
@@ -211,11 +196,9 @@ for attempt in $(seq 1 20); do
 done
 
 if [[ "$HEALTH_OK" -ne 1 ]]; then
-  rollback "health check failed at http://127.0.0.1:$PORT/admin."
-  die "Update rolled back. The previous version was restored."
+  SERVICE_STOPPED=1
+  die "Health check failed at http://127.0.0.1:$PORT/admin; automatic rollback will run."
 fi
-
-DEPLOYED=0
 rm -rf -- "$PREVIOUS_APP"
 
 log "Update completed successfully."
