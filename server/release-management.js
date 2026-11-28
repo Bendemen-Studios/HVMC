@@ -59,7 +59,7 @@ async function validateGitHubRelease(candidate) {
 }
 
 
-function inferMinecraftVersionFromModList(files) {
+export function inferMinecraftVersionFromModList(files) {
   const mods = files.filter(file => /^content\/mods\/[^/]+\.jar$/i.test(file.path));
   const versions = new Set();
   for (const file of mods) {
@@ -148,7 +148,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
   ensureChannel.run('launcher');
   ensureChannel.run('modpack');
 
-  app.get('/v1/launcher/releases/:channel/current', (req, res) => {
+  app.get('/v1/launcher/releases/:channel/current', async (req, res) => {
     const channel = String(req.params.channel || '').toLowerCase();
     if (!CHANNELS.has(channel)) return res.status(404).json({ error: 'Updatekanaal niet gevonden.' });
     const release = db.prepare(`
@@ -158,6 +158,16 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     `).get(channel);
     res.set('Cache-Control', 'no-store, max-age=0');
     if (!release) return res.status(404).json({ error: 'Er is nog geen goedgekeurde versie gepubliceerd.' });
+    if (channel === 'modpack' && (!release.minecraftVersion || !release.fabricProfile)) {
+      try {
+        const metadata = await getModpackMetadata(release.sourceRef);
+        db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=? WHERE id=?').run(metadata.minecraftVersion, metadata.fabricProfile, release.id);
+        release.minecraftVersion = metadata.minecraftVersion;
+        release.fabricProfile = metadata.fabricProfile;
+      } catch (error) {
+        return res.status(503).json({ error: 'Minecraft-versie van de huidige modpack kon niet uit de modlijst worden bepaald: ' + error.message });
+      }
+    }
     res.json(release);
   });
 
