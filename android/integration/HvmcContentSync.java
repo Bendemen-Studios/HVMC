@@ -38,7 +38,7 @@ public final class HvmcContentSync {
 
     private HvmcContentSync() {}
 
-    public static void sync(File minecraftRoot) throws Exception {
+    public static String sync(File minecraftRoot) throws Exception {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
             throw new IllegalStateException("HVMC-content synchronisatie moet op een worker thread draaien.");
         }
@@ -50,6 +50,11 @@ public final class HvmcContentSync {
         JSONObject approved = getJson(API);
         String version = required(approved, "version");
         String sourceRef = required(approved, "sourceRef");
+        String minecraftVersion = required(approved, "minecraftVersion");
+        String fabricProfileId = required(approved, "fabricProfile");
+        if (!fabricProfileId.startsWith("fabric-loader-") || !fabricProfileId.endsWith("-" + minecraftVersion)) {
+            throw new IllegalStateException("De goedgekeurde Fabric-versie komt niet overeen met de Minecraft-versie uit de modlijst.");
+        }
         if (!sourceRef.matches("(?i)^[a-f0-9]{40}$")) {
             throw new IllegalStateException("HVMC-release bevat geen geldige commit-SHA.");
         }
@@ -120,11 +125,12 @@ public final class HvmcContentSync {
         }
         manifest.put("files", entries);
         writeAtomic(manifestFile, manifest.toString().getBytes(StandardCharsets.UTF_8));
-        File fabricProfile = new File(minecraftRoot, "versions/fabric-loader-0.19.3-26.2/fabric-loader-0.19.3-26.2.json");
+        File fabricProfile = new File(minecraftRoot, "versions/" + fabricProfileId + "/" + fabricProfileId + ".json");
         if (!fabricProfile.isFile()) {
-            throw new IllegalStateException("De goedgekeurde Fabric 0.19.3 / Minecraft 26.2-installatie ontbreekt in de HVMC-contentrelease.");
+            throw new IllegalStateException("De goedgekeurde Fabric/Minecraft-installatie ontbreekt in de HVMC-contentrelease: " + fabricProfileId);
         }
-        Log.i("HVMC", "Centrale modpackrelease " + version + " is gecontroleerd en gesynchroniseerd.");
+        Log.i("HVMC", "Centrale modpackrelease " + version + " voor Minecraft " + minecraftVersion + " is gecontroleerd en gesynchroniseerd.");
+        return fabricProfileId;
     }
 
     private static JSONObject getJson(String address) throws Exception {
