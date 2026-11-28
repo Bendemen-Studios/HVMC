@@ -2,21 +2,9 @@ name: HVMC Quality Checks
 
 on:
   push:
-    branches: [main, feature/chromeos-production-foundation]
-    paths:
-      - 'launcher/**'
-      - 'server/**'
-      - 'HVMCUpdater.ps1'
-      - 'android/**'
-      - '.github/workflows/quality.yml'
+    branches: [main, '**']
   pull_request:
     branches: [main]
-    paths:
-      - 'launcher/**'
-      - 'server/**'
-      - 'HVMCUpdater.ps1'
-      - 'android/**'
-      - '.github/workflows/**'
   workflow_dispatch:
 
 permissions:
@@ -37,9 +25,10 @@ jobs:
           node-version: '22'
       - name: Check server JavaScript
         run: |
-          node --check server/server.js
-          node --check server/release-management.js
-          node --check server/pc-management.js
+          while IFS= read -r -d '' file; do
+            echo "Checking $file"
+            node --check "$file"
+          done < <(find server -type f -name '*.js' -print0)
 
 
   server-tests:
