@@ -48,4 +48,4 @@ De eerdere Crostini-proef is verwijderd uit de releasepipeline en geldt niet als
 
 ## Android-client development
 
-The current Android implementation and preview-build status are tracked in [android/README.md](../android/README.md). The preview APK is built by the GitHub Actions workflow [Chromebook Android preview](../.github/workflows/chromebook-preview.yml). It is a debug-only technical preview and is not approved for school deployment.
+The current Android implementation and preview-build status are tracked in [android/README.md](../android/README.md). The preview APK is built by the GitHub Actions workflow [HVMC Quality Checks](../.github/workflows/quality.yml). It is a debug-only technical preview and is not approved for school deployment.
