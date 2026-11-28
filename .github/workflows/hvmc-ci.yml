@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate deploy.sh syntax
-        run: bash -n deploy.sh
+        run: bash -n deploy.sh server/install-ubuntu.sh
 
   updater:
     name: PowerShell updater syntax
