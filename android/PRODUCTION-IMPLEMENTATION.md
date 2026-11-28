@@ -2,7 +2,7 @@
 
 Status: implementation foundation; **not production-ready**.
 
-This document is the acceptance contract for the Android/ChromeOS client. The debug preview workflow is not an official launcher and must not be distributed to pupils.
+This document is the acceptance contract for the Android/ChromeOS client. The current debug build is an experimental integration build, not an official launcher, and must not be distributed to pupils.
 
 ## Target architecture
 
@@ -75,7 +75,7 @@ Until every gate is checked with recorded test evidence, the app remains preview
 
 ## Implemented Android API adapter (initial slice)
 
-`android/integration/AccountPoolClient.java` now provides the first Android-native protocol slice:
+`android/integration/AccountPoolClient.java` now provides the Android-native protocol slice:
 - stable per-install client ID;
 - device authorization using the existing 10-character code flow;
 - device token encrypted with an Android Keystore AES-GCM key;
