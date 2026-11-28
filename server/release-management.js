@@ -58,6 +58,11 @@ async function validateGitHubRelease(candidate) {
 }
 
 
+export function suggestNextModpackVersion(currentVersion) {
+  const match = String(currentVersion || '').trim().match(/^(\d{1,3})\.(\d{1,3})$/);
+  return match ? `${match[1]}.${Number(match[2]) + 1}` : '1.0';
+}
+
 export function inferMinecraftVersionFromModList(files) {
   const mods = files.filter(file => /^content\/mods\/[^/]+\.jar$/i.test(file.path));
   const versions = new Set();
@@ -189,8 +194,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       const items = await fetchGitHubCandidates(channel, req.query.q);
       if (channel === 'modpack') {
         const latest = db.prepare("SELECT version FROM release_versions WHERE channel='modpack' ORDER BY created_at DESC,id DESC LIMIT 1").get();
-        const match = String(latest?.version || '').match(/^(\\d+)\\.(\\d+)$/);
-        const suggestedVersion = match ? match[1] + '.' + (Number(match[2]) + 1) : '1.0';
+        const suggestedVersion = suggestNextModpackVersion(latest?.version);
         for (const item of items) item.suggestedVersion = suggestedVersion;
       }
       res.set('Cache-Control', 'no-store');
