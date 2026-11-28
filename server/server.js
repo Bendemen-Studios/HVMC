@@ -472,23 +472,51 @@ app.post('/v1/admin/login', (req, res) => {
   const attempt = loginAttempts.get(ip) || { count: 0, resetAt: Date.now() + LOGIN_WINDOW_MS };
   if (attempt.resetAt <= Date.now()) { attempt.count = 0; attempt.resetAt = Date.now() + LOGIN_WINDOW_MS; }
   if (attempt.count >= MAX_LOGIN_ATTEMPTS) return res.status(429).json({ error: 'Te veel pogingen. Probeer later opnieuw.' });
+
   const username = String(req.body?.username || '').trim();
   const password = String(req.body?.password || '');
-  if (!safeEqual(username, ADMIN_USERNAME) || !verifyPassword(password)) { attempt.count += 1; loginAttempts.set(ip, attempt); return res.status(401).json({ error: 'Ongeldige gebruikersnaam of wachtwoord.' }); }
+  let principal = null;
+  if (safeEqual(username, ADMIN_USERNAME) && verifyPassword(password)) {
+    principal = { username: ADMIN_USERNAME, role: 'admin', organizationId: null, email: null };
+  } else {
+    const organizationAdmin = db.prepare(
+      'SELECT username,email,role,organization_id AS organizationId,password_hash FROM organization_admins WHERE username=? AND active=1'
+    ).get(username);
+    if (organizationAdmin && verifyPassword(password, organizationAdmin.password_hash)) {
+      principal = {
+        username: organizationAdmin.username,
+        role: organizationAdmin.role,
+        organizationId: Number(organizationAdmin.organizationId),
+        email: normalizeEmail(organizationAdmin.email)
+      };
+    }
+  }
+  if (!principal) {
+    attempt.count += 1;
+    loginAttempts.set(ip, attempt);
+    return res.status(401).json({ error: 'Ongeldige gebruikersnaam of wachtwoord.' });
+  }
+
   loginAttempts.delete(ip);
   const challengeId = crypto.randomUUID();
   const expiresAt = Date.now() + EMAIL_AUTH_TTL_MS;
-  emailAuthChallenges.set(challengeId, { username: ADMIN_USERNAME, expiresAt });
-  return res.json({ ok: true, requiresEmailCode: true, challengeId, expiresAt: new Date(expiresAt).toISOString(), allowedEmails: [...EMAIL_AUTH_ALLOWED] });
+  emailAuthChallenges.set(challengeId, { principal, expiresAt });
+  return res.json({
+    ok: true,
+    requiresEmailCode: true,
+    challengeId,
+    expiresAt: new Date(expiresAt).toISOString(),
+    allowedEmails: principal.email ? [principal.email] : [...EMAIL_AUTH_ALLOWED]
+  });
 });
-
 app.post('/v1/admin/email/request', async (req, res) => {
   cleanupState();
   const challengeId = String(req.body?.challengeId || '');
   const email = normalizeEmail(req.body?.email);
   const challenge = emailAuthChallenges.get(challengeId);
   if (!challenge || challenge.expiresAt <= Date.now()) return res.status(400).json({ error: 'De loginbevestiging is verlopen. Log opnieuw in.' });
-  if (!EMAIL_AUTH_ALLOWED.has(email)) return res.status(403).json({ error: 'Dit e-mailadres is niet toegestaan voor admin-login.' });
+  const permittedEmail = challenge.principal?.email || (EMAIL_AUTH_ALLOWED.has(email) ? email : '');
+  if (!permittedEmail || email !== permittedEmail) return res.status(403).json({ error: 'Dit e-mailadres is niet toegestaan voor admin-login.' });
   const key = emailRateKey(req, email);
   const current = emailAuthSendState.get(key);
   if (current && current.resetAt > Date.now()) return res.status(429).json({ error: 'Vraag over een minuut een nieuwe code aan.' });
@@ -511,7 +539,8 @@ app.post('/v1/admin/email/verify', (req, res) => {
   if (!challenge || challenge.expiresAt <= Date.now()) return res.status(401).json({ error: 'De loginbevestiging is verlopen. Log opnieuw in.' });
   const email = normalizeEmail(req.body?.email);
   const code = String(req.body?.code || '').replace(/\D/g, '').slice(0, 6);
-  if (!EMAIL_AUTH_ALLOWED.has(email)) return res.status(403).json({ error: 'Dit e-mailadres is niet toegestaan voor admin-login.' });
+  const permittedEmail = challenge.principal?.email || (EMAIL_AUTH_ALLOWED.has(email) ? email : '');
+  if (!permittedEmail || email !== permittedEmail) return res.status(403).json({ error: 'Dit e-mailadres is niet toegestaan voor admin-login.' });
   const stored = emailAuthCodes.get(challengeId);
   if (!stored || stored.expiresAt <= Date.now()) {
     emailAuthCodes.delete(challengeId);
@@ -525,7 +554,7 @@ app.post('/v1/admin/email/verify', (req, res) => {
   if (code.length !== 6 || !safeEqual(stored.hash, hashAuthCode(code))) return res.status(401).json({ error: 'Onjuiste inlogcode.' });
   emailAuthCodes.delete(challengeId);
   emailAuthChallenges.delete(challengeId);
-  createAdminSession(res);
+  createAdminSession(res, challenge.principal);
 });
 
 app.post('/v1/admin/logout', (req, res) => {
@@ -538,7 +567,7 @@ app.post('/v1/admin/logout', (req, res) => {
   res.setHeader('Set-Cookie', 'hvmc_admin_session=; Max-Age=0; HttpOnly; Secure; SameSite=Lax; Path=/');
   res.json({ ok: true });
 });
-app.get('/v1/admin/me', (req, res) => { if (!requireAdmin(req, res)) return; res.json({ authenticated: true, username: ADMIN_USERNAME }); });
+app.get('/v1/admin/me', (req, res) => { if (!requirePcRead(req, res)) return; res.json({ authenticated: true, username: req.adminPrincipal.username, role: req.adminPrincipal.role, organizationId: req.adminPrincipal.organizationId }); });
 
 app.post('/v1/admin/accounts/:id/link/start', async (req, res) => {
   if (!requireAdmin(req, res)) return;
