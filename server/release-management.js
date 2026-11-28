@@ -177,7 +177,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     const releases = db.prepare(`
       SELECT id,channel,version,source_ref AS sourceRef,notes,minecraft_version AS minecraftVersion,fabric_profile AS fabricProfile,status,created_by AS createdBy,
         created_at AS createdAt,published_at AS publishedAt
-      FROM release_versions ORDER BY created_at DESC,id DESC LIMIT 100
+      FROM release_versions ORDER BY created_at DESC,id DESC LIMIT 1000
     `).all();
     res.json({ current, releases });
   });
