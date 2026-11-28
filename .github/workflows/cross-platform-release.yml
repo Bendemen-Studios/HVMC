@@ -69,7 +69,8 @@ jobs:
       - name: Build macOS DMGs
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${{ steps.release.outputs.tag }}"
+          VERSION="${VERSION#v}"
           for RID in osx-x64 osx-arm64; do
             dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "artifacts/$RID"
             test -f "artifacts/$RID/HVMC"
