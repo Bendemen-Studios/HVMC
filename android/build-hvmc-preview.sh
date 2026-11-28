@@ -73,6 +73,33 @@ if old_package in gradle.read_text(encoding="utf-8"):
     raise SystemExit("Upstream application ID replacement was incomplete.")
 PY
 
+# Overlay the HVMC Android account-pool client and lease-bound launch adapter.
+python3 - "$ROOT_DIR" "$AMETHYST_DIR" <<'PY'
+from pathlib import Path
+import sys
+
+repo = Path(sys.argv[1])
+upstream = Path(sys.argv[2])
+java_root = upstream / "app_pojavlauncher/src/main/java/net/kdt/pojavlaunch"
+java_root.mkdir(parents=True, exist_ok=True)
+
+for name in ("AccountPoolClient.java", "HvmcLaunchSession.java"):
+    source = repo / "android/integration" / name
+    if not source.is_file():
+        raise SystemExit(f"Missing HVMC Android integration source: {source}")
+    (java_root / name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+
+main_activity = java_root / "MainActivity.java"
+source = main_activity.read_text(encoding="utf-8")
+old = "Tools.launchMinecraft(this, minecraftAccount, minecraftProfile, versionId, requiredJavaVersion);"
+new = "HvmcLaunchSession.launch(this, minecraftAccount, minecraftProfile, versionId, requiredJavaVersion);"
+if source.count(old) != 1:
+    raise SystemExit("Pinned Amethyst MainActivity launch hook changed; refusing an unsafe patch.")
+main_activity.write_text(source.replace(old, new), encoding="utf-8")
+
+print("[HVMC Android] Account-pool client and leased-session launch hook applied.")
+PY
+
 info "Generating Amethyst language resources..."
 (cd "$AMETHYST_DIR" && bash scripts/languagelist_updater.sh)
 
@@ -96,8 +123,8 @@ Upstream license: GNU LGPL v3
 HVMC application ID: $APP_ID.debug
 Displayed app label: $APP_LABEL (Debug)
 Build type: Android debug build, signed with the upstream debug signing configuration
-Source modifications: application ID and display-name branding only
-Not implemented: HVMC device registration, account-pool lease injection, central modpack enforcement, approved in-app update enforcement
+Source modifications: HVMC branding, Android Keystore account-pool client, one-time device authorization, lease-bound Minecraft session injection and heartbeat/release wrapper
+Not implemented: central approved modpack sync, approved in-app update enforcement, production signing and Chromebook device validation
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 
