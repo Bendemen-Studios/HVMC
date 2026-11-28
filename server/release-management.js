@@ -2,7 +2,7 @@ import express from 'express';
 
 const REPO = 'Bendemen-Studios/HVMC';
 const CHANNELS = new Set(['launcher', 'modpack']);
-const VERSION_PATTERN = /^\\d{1,3}\\.\\d{1,3}(?:\\.\\d{1,3})?$/;
+const VERSION_PATTERN = /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/;
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 const LAUNCHER_ASSETS = [
   'HVMC-windows-x64.zip',
