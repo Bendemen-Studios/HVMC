@@ -21,6 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - rid: win-x64
+            asset: HVMC-windows-x64.zip
+            kind: windows
           - rid: osx-x64
             asset: HVMC-macos-x64.zip
             kind: macos
@@ -65,6 +68,16 @@ jobs:
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
           -o artifacts/publish
+
+      - name: Package Windows
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          test -f artifacts/publish/HVMC.exe
+          mkdir -p artifacts/package
+          cp artifacts/publish/HVMC.exe artifacts/package/HVMC.exe
+          (cd artifacts/package && zip -q "../${{ matrix.asset }}" HVMC.exe)
+          test -s "artifacts/${{ matrix.asset }}"
 
       - name: Package macOS app
         if: matrix.kind == 'macos'
@@ -129,6 +142,7 @@ jobs:
         run: |
           find release-assets -type f -maxdepth 3 -print -exec cp {} . \;
           ls -lh HVMC-*.zip HVMC-*.tar.gz
+          sha256sum HVMC-*.zip HVMC-*.tar.gz > HVMC-SHA256SUMS.txt
 
       - name: Verify release exists
         env:
@@ -141,9 +155,11 @@ jobs:
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           files: |
+            HVMC-windows-x64.zip
             HVMC-macos-x64.zip
             HVMC-macos-arm64.zip
             HVMC-linux-x64.tar.gz
             HVMC-linux-arm64.tar.gz
+            HVMC-SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ github.token }}
