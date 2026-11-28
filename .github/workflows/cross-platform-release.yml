@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ matrix.rid }}
+    name: Build ${{ matrix.asset }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
