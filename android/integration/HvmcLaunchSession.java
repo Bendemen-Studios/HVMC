@@ -39,9 +39,6 @@ public final class HvmcLaunchSession {
             throw new IllegalStateException("De vereiste Java-runtime kon niet worden geïnstalleerd.");
         }
 
-        // Sync the centrally approved modpack before reserving an account slot.
-        HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
-
         AccountPoolClient pool = new AccountPoolClient(activity);
         if (!pool.hasDeviceToken()) {
             String code = requestAuthorizationCode(activity);
@@ -50,6 +47,10 @@ public final class HvmcLaunchSession {
         if (!pool.isAuthorized()) {
             throw new SecurityException("Deze Chromebook is niet geautoriseerd in de HVMC Account Pool.");
         }
+
+        // Only authorized devices may download the centrally approved pack.
+        // Sync before reserving a pool account so downloads do not hold a lease.
+        HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
 
         AccountPoolClient.Lease lease = pool.acquireLease();
         ScheduledExecutorService heartbeats = Executors.newSingleThreadScheduledExecutor(r -> {
