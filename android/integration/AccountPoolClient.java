@@ -33,9 +33,11 @@ import javax.crypto.spec.GCMParameterSpec;
 public final class AccountPoolClient {
     public static final class ApiException extends IllegalStateException {
         public final int statusCode;
-        ApiException(int statusCode, String message) {
+        public final boolean blocked;
+        ApiException(int statusCode, String message, boolean blocked) {
             super(message);
             this.statusCode = statusCode;
+            this.blocked = blocked;
         }
     }
     private static final String API = "https://accounts.hvmc.nl";
@@ -83,7 +85,7 @@ public final class AccountPoolClient {
             return result.optBoolean("authorized", true);
         } catch (ApiException error) {
             if (error.statusCode == 401 || error.statusCode == 404) return false;
-            if (error.statusCode == 403) throw new SecurityException("Dit Chromebook is door een HVMC-beheerder geblokkeerd.", error);
+            if (error.statusCode == 403 && error.blocked) throw new SecurityException("Dit Chromebook is door een HVMC-beheerder geblokkeerd.", error);
             throw error;
         }
     }
@@ -168,7 +170,7 @@ public final class AccountPoolClient {
                 if (status == 403 && json.optBoolean("blocked", false)) {
                     throw new SecurityException("Dit Chromebook is door een HVMC-beheerder geblokkeerd.");
                 }
-                throw new ApiException(status, json.optString("error", "HVMC-accountserver fout (HTTP " + status + ")."));
+                throw new ApiException(status, json.optString("error", "HVMC-accountserver fout (HTTP " + status + ")."), json.optBoolean("blocked", false));
             }
             return json;
         } finally {
