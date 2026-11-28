@@ -10,7 +10,7 @@ async function createFixture() {
   const db = new Database(':memory:');
   db.pragma('foreign_keys = ON');
   db.exec(`
-    CREATE TABLE accounts (id INTEGER PRIMARY KEY, slot TEXT, label TEXT, microsoft_username TEXT);
+    CREATE TABLE accounts (id INTEGER PRIMARY KEY, slot TEXT, label TEXT, microsoft_username TEXT, organization_id INTEGER);
     CREATE TABLE leases (id TEXT PRIMARY KEY, account_id INTEGER, client_id TEXT, expires_at TEXT);
   `);
   const authorize = (req, res) => {
@@ -281,6 +281,24 @@ test('super administrators can create organization admins without exposing passw
       })
     });
     assert.equal(reserved.status, 409);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('organizations cannot be deleted while they own accounts', async () => {
+  const fixture = await createFixture();
+  try {
+    const orgId = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Account School', new Date().toISOString()).lastInsertRowid);
+    fixture.db.prepare('INSERT INTO accounts (slot,label,organization_id) VALUES (?,?,?)').run('school-01', 'School account', orgId);
+
+    const response = await fetch(`${fixture.baseUrl}/v1/admin/organizations/${orgId}`, {
+      method: 'DELETE',
+      headers: adminHeaders('admin')
+    });
+    assert.equal(response.status, 409);
+    assert.ok(fixture.db.prepare('SELECT 1 FROM organizations WHERE id=?').get(orgId));
+    assert.ok(fixture.db.prepare('SELECT 1 FROM accounts WHERE organization_id=?').get(orgId));
   } finally {
     await fixture.close();
   }
