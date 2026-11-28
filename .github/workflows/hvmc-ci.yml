@@ -53,6 +53,14 @@ jobs:
       - name: Build
         run: dotnet build launcher/HVMCLauncher.csproj --configuration Release --no-restore
 
+  deploy-script:
+    name: Deployment script syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deploy.sh syntax
+        run: bash -n deploy.sh
+
   updater:
     name: PowerShell updater syntax
     runs-on: windows-latest
