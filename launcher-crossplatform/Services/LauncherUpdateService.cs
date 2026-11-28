@@ -68,10 +68,12 @@ public sealed class LauncherUpdateService
             return false;
         }
 
-        if (!Version.TryParse(approved.Version, out var remote) || remote == current)
+        if (!Version.TryParse(approved.Version, out var remote))
+            return false;
+        if (remote.Major == current.Major && remote.Minor == current.Minor)
             return false;
 
-        if (remote < current)
+        if (remote.Major < current.Major || (remote.Major == current.Major && remote.Minor < current.Minor))
             _log.Info($"Goedgekeurde downgrade geselecteerd: v{current} -> v{remote}.");
         else
             _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
