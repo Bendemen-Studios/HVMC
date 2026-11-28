@@ -83,7 +83,7 @@ upstream = Path(sys.argv[2])
 java_root = upstream / "app_pojavlauncher/src/main/java/net/kdt/pojavlaunch"
 java_root.mkdir(parents=True, exist_ok=True)
 
-for name in ("AccountPoolClient.java", "HvmcLaunchSession.java"):
+for name in ("AccountPoolClient.java", "HvmcLaunchSession.java", "HvmcContentSync.java"):
     source = repo / "android/integration" / name
     if not source.is_file():
         raise SystemExit(f"Missing HVMC Android integration source: {source}")
