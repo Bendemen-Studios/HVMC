@@ -38,6 +38,22 @@ jobs:
           node --check server/server.js
           node --check server/pc-management.js
 
+
+  server-tests:
+    name: Server account-pool tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install server dependencies
+        working-directory: server
+        run: npm install --no-package-lock --no-audit --no-fund
+      - name: Run account-pool tests
+        working-directory: server
+        run: npm test
+
   launcher-build:
     name: Windows launcher build
     runs-on: windows-latest
