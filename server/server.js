@@ -269,13 +269,33 @@ function getAdminPrincipal(req) {
 function isAdmin(req) {
   return getAdminPrincipal(req)?.role === 'admin';
 }
+function renewAdminSession(req, res, principal) {
+  const token = getSessionToken(req);
+  if (!token || !principal?.expiresAt) return principal;
+
+  const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const expiresAtIso = new Date(expiresAt).toISOString();
+  const result = db.prepare('UPDATE admin_sessions SET expires_at=? WHERE token_hash=?')
+    .run(expiresAtIso, tokenHash);
+
+  if (result.changes > 0) {
+    const cached = sessions.get(token);
+    if (cached) cached.expiresAt = expiresAt;
+    if (req.headers.cookie?.includes('hvmc_admin_session=')) {
+      setAdminSessionCookie(res, token, SESSION_TTL_MS);
+    }
+    principal.expiresAt = expiresAt;
+  }
+  return principal;
+}
 function requireAdmin(req, res) {
   const principal = getAdminPrincipal(req);
   if (!principal || principal.role !== 'admin') {
     res.status(401).json({ error: 'unauthorized' });
     return false;
   }
-  req.adminPrincipal = principal;
+  req.adminPrincipal = renewAdminSession(req, res, principal);
   return true;
 }
 function requirePcRead(req, res) {
@@ -284,7 +304,7 @@ function requirePcRead(req, res) {
     res.status(401).json({ error: 'unauthorized' });
     return false;
   }
-  req.adminPrincipal = principal;
+  req.adminPrincipal = renewAdminSession(req, res, principal);
   return true;
 }
 function requirePcWrite(req, res) {
