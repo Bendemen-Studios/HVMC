@@ -21,7 +21,7 @@ main{position:relative;max-width:1180px;width:100%;margin:0 auto;padding:34px 20
   <section id="passwordPanel" class="panel">
     <h2>Stap 1 — Beheerderslogin</h2>
     <div class="row"><input id="username" autocomplete="username" placeholder="Gebruikersnaam" style="flex:1"><input id="password" type="password" autocomplete="current-password" placeholder="Wachtwoord" style="flex:1"><button id="loginBtn">Inloggen</button></div>
-    <div id="loginMsg" class="msg hidden"></div>
+    <div id="loginMsg" class="msg hidden"></div><div class="row" style="margin-top:10px"><button id="forgotPasswordBtn" class="ghost" type="button">Wachtwoord vergeten?</button></div>
   </section>
   <section id="emailPanel" class="panel hidden">
     <h2>Stap 2 — E-mailcontrole</h2>
@@ -33,7 +33,7 @@ main{position:relative;max-width:1180px;width:100%;margin:0 auto;padding:34px 20
 </main>
 
 <main id="appPage" class="hidden">
-  <div class="top"><div class="brand"><img class="mark brandLogo" src="/HV.png" alt="HVMC"><div><div class="kicker">Bendemen Studios</div><h1>HVMC Account Dashboard</h1><div class="sub">Centrale Minecraft-accountpool</div></div></div><div class="row"><button id="refresh" class="secondary">Vernieuwen</button><button class="secondary" onclick="location.href='/admin/pcs'">PC's</button><button id="logout" class="ghost">Uitloggen</button></div></div>
+  <div class="top"><div class="brand"><img class="mark brandLogo" src="/HV.png" alt="HVMC"><div><div class="kicker">Bendemen Studios</div><h1>HVMC Account Dashboard</h1><div class="sub">Centrale Minecraft-accountpool</div></div></div><div class="row"><button id="refresh" class="secondary">Vernieuwen</button><button class="secondary" onclick="location.href='/admin/pcs'">PC's</button><button class="secondary" onclick="location.href='/profile'">Mijn profiel</button><button id="logout" class="ghost">Uitloggen</button></div></div>
   <section class="panel">
     <h2>Goedgekeurde updates</h2>
     <p class="msg">Launcher en centrale modpack worden pas uitgerold nadat je de release hier hebt goedgekeurd. Een modpackrelease gebruikt één commit-SHA voor alle organisaties.</p>
@@ -109,7 +109,7 @@ async function unlink(id){if(!confirm('Microsoft-koppeling verwijderen?'))return
 async function removeA(id,busy){if(busy)return alert('Geef het account eerst vrij.');if(!confirm('Accountslot definitief verwijderen?'))return;try{await api('/v1/admin/accounts/'+id,{method:'DELETE'});load()}catch(e){alert(e.message)}}
 async function resetAll(){if(!confirm('Alle leases én Microsoft-koppelingen resetten?'))return;try{await api('/v1/admin/reset-mapping',{method:'POST',body:'{}'});load()}catch(e){alert(e.message)}}
 async function logout(){const old=session;session='';challengeId='';localStorage.removeItem('hvmc_admin_session');sessionStorage.removeItem('hvmc_admin_challenge');if(old)try{await fetch('/v1/admin/logout',{method:'POST',headers:{authorization:'Bearer '+old}})}catch{}showLogin()}
-$('loginBtn').onclick=login;$('sendEmailBtn').onclick=sendEmailCode;$('verifyEmailBtn').onclick=verifyEmailCode;$('backToLoginBtn').onclick=backToLogin;$('addBtn').onclick=addAccount;$('refresh').onclick=load;$('createReleaseBtn').onclick=createRelease;$('refreshReleasesBtn').onclick=loadReleases;$('githubPullBtn').onclick=loadGithubReleases;$('refreshReleasesBtn2').onclick=loadReleases;$('releaseHistorySearch').addEventListener('input',loadReleases);$('releaseChannel').addEventListener('change',()=>{loadGithubReleases();loadReleases()});$('githubReleaseSearch').addEventListener('keydown',e=>{if(e.key==='Enter')loadGithubReleases()});$('reset').onclick=resetAll;$('logout').onclick=logout;
+$('loginBtn').onclick=login;$('forgotPasswordBtn').onclick=()=>{location.href='/profile'};$('sendEmailBtn').onclick=sendEmailCode;$('verifyEmailBtn').onclick=verifyEmailCode;$('backToLoginBtn').onclick=backToLogin;$('addBtn').onclick=addAccount;$('refresh').onclick=load;$('createReleaseBtn').onclick=createRelease;$('refreshReleasesBtn').onclick=loadReleases;$('githubPullBtn').onclick=loadGithubReleases;$('refreshReleasesBtn2').onclick=loadReleases;$('releaseHistorySearch').addEventListener('input',loadReleases);$('releaseChannel').addEventListener('change',()=>{loadGithubReleases();loadReleases()});$('githubReleaseSearch').addEventListener('keydown',e=>{if(e.key==='Enter')loadGithubReleases()});$('reset').onclick=resetAll;$('logout').onclick=logout;
 $('password').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('emailCode').addEventListener('keydown',e=>{if(e.key==='Enter')verifyEmailCode()});
 if(session){showApp();load().then(loadGithubReleases)}else{sessionStorage.removeItem('hvmc_admin_challenge');challengeId=''}
 </script>
