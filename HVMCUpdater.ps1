@@ -182,7 +182,11 @@ try {
     $remoteVersion=[string]$remoteIndex.Version
     $McVersion=[string]$remoteIndex.MinecraftVersion
     $FabricProfile=[string]$remoteIndex.FabricProfile
-    $FabricLoader=([regex]::Match($FabricProfile,'^fabric-loader-(.+)-'+[regex]::Escape($McVersion)+'
+    $FabricLoader=([regex]::Match($FabricProfile, '^fabric-loader-(.+)-' + [regex]::Escape($McVersion) + '$')).Groups[1].Value
+    if([string]::IsNullOrWhiteSpace($FabricLoader)){throw 'Fabric-loader-versie kon niet uit het goedgekeurde profiel worden gelezen.'}
+    $fabricJson=Join-Path $MinecraftDir "versions\$FabricProfile\$FabricProfile.json"
+    $remoteTreeSha=[string]$remoteIndex.TreeSha
+    Log "Goedgekeurde modpack: $remoteVersion / Minecraft $McVersion / Fabric $FabricLoader"
     $remoteFiles=@($remoteIndex.Files)
     if($remoteFiles.Count -eq 0){throw 'Geen HVMC content gevonden in content/. Upload de volledige Fabric-runtime onder content/ voordat deze launcher wordt gebruikt.'}
 
