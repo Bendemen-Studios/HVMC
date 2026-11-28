@@ -103,7 +103,7 @@ jobs:
 
   android-preview:
     name: Chromebook Android preview APK
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
