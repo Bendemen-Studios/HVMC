@@ -72,3 +72,14 @@ Minecraft profile target currently documented by the repository: Minecraft 26.2,
 - [ ] Keyboard, mouse/touchpad, fullscreen, renderer, audio, suspend/resume and managed deployment tests.
 
 Until every gate is checked with recorded test evidence, the app remains preview-only.
+
+## Implemented Android API adapter (initial slice)
+
+`android/integration/AccountPoolClient.java` now provides the first Android-native protocol slice:
+- stable per-install client ID;
+- device authorization using the existing 10-character code flow;
+- device token encrypted with an Android Keystore AES-GCM key;
+- status, device heartbeat, lease acquire, lease heartbeat and lease release calls;
+- lease credentials kept in an in-memory object and never serialized by this adapter.
+
+This is **not yet wired into the Amethyst activity/launch flow**. The methods use blocking `HttpURLConnection` and must be called off the Android main thread. The app still needs a lifecycle coordinator for heartbeat/release and an Amethyst authentication/session adapter. Do not mark any release gate complete based only on this API class.
