@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=HVMC School Launcher
+Comment=Start Minecraft via de centrale HVMC-server
+Exec=hvmc
+Icon=hvmc
+Terminal=false
+Categories=Game;Education;
+StartupNotify=true
