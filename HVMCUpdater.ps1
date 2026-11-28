@@ -202,6 +202,7 @@ try {
         SaveJson ([pscustomobject]@{
             installedVersion=$remoteVersion
             remoteTreeSha=$remoteTreeSha
+            lastIntegrityCheck=[string]$state.lastIntegrityCheck
             updated=(Get-Date).ToUniversalTime().ToString('o')
         }) $StatePath
         Log "HVMC content synchronisatie overgeslagen; alles is al actueel."
