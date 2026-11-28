@@ -889,7 +889,7 @@ public partial class MainWindow : Window
 
             var checksumUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC-SHA256SUMS.txt";
             var checksumText = await _http.GetStringAsync(checksumUrl);
-            var checksumLine = checksumText.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+            var checksumLine = checksumText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 .FirstOrDefault(parts => parts.Length >= 2 &&
                     string.Equals(parts[^1].TrimStart('*'), assetName, StringComparison.Ordinal));
