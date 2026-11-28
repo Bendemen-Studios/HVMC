@@ -270,10 +270,12 @@ function isAdmin(req) {
   return getAdminPrincipal(req)?.role === 'admin';
 }
 function requireAdmin(req, res) {
-  if (!isAdmin(req)) {
+  const principal = getAdminPrincipal(req);
+  if (!principal || principal.role !== 'admin') {
     res.status(401).json({ error: 'unauthorized' });
     return false;
   }
+  req.adminPrincipal = principal;
   return true;
 }
 function requirePcRead(req, res) {
