@@ -83,6 +83,8 @@ export function registerPasswordReset(app, db, {
     const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
     const rateKey = hash(`${ip}|${account.email}`);
     const now = Date.now();
+    db.prepare('DELETE FROM password_reset_rate WHERE window_started_at<?').run(now - RESET_WINDOW_MS);
+    db.prepare('DELETE FROM password_reset_tokens WHERE expires_at<=?').run(new Date(now).toISOString());
     const current = db.prepare('SELECT * FROM password_reset_rate WHERE rate_key=?').get(rateKey);
     if (current && now - current.window_started_at < RESET_WINDOW_MS) {
       if (current.request_count >= MAX_RESET_REQUESTS_PER_WINDOW || now - current.last_sent_at < RESET_COOLDOWN_MS) {
