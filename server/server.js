@@ -200,7 +200,7 @@ function safeEqual(a, b) {
   return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
 }
 function verifyPassword(password, passwordHash = ADMIN_PASSWORD_HASH) {
-  const parts = String(passwordHash || '').split('
+  const parts = String(passwordHash || '').split('$');
   if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
   const [, nText, rText, pText, saltB64, hashB64] = parts;
   const N = Number(nText), r = Number(rText), p = Number(pText);
