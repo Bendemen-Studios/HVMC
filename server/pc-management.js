@@ -250,9 +250,8 @@ export function registerPcManagement(app, db, {
     } else {
       db.prepare('UPDATE organization_admins SET active=?,role=? WHERE id=?').run(active, role, id);
     }
-    if (!active) {
-      db.prepare('DELETE FROM admin_sessions WHERE organization_id=? AND username=?').run(admin.organization_id, admin.username);
-    }
+    // Revoke every active session after any privilege or credential change.
+    db.prepare('DELETE FROM admin_sessions WHERE organization_id=? AND username=?').run(admin.organization_id, admin.username);
     res.json({ ok: true });
   });
 
