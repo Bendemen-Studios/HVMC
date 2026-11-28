@@ -56,6 +56,15 @@ This allows organizations to operate a larger number of shared Minecraft PCs whi
 
 The organization remains responsible for its PCs and authorized users, while Bendemen Studios manages the Minecraft account pool and the associated account infrastructure.
 
+## Platform support
+
+- Windows x64
+- macOS Intel and Apple Silicon
+- Linux x64 and ARM64
+- ChromeOS on Intel/AMD x86_64 through the built-in Linux development environment (Crostini)
+
+ChromeOS installation instructions: [docs/chromeos.md](docs/chromeos.md). ChromeOS support requires Linux (Crostini) to be enabled by the device administrator.
+
 ### Want to use the software for your organisation?
 
 Mail then to info@bendemen.nl
@@ -65,8 +74,9 @@ Mail then to info@bendemen.nl
 
 **Launcher OS Compat**
 - ✅ Windows Launcher
-- ⭕ Linux Launcher
-- ⭕ Apple Launcher
+- ✅ Linux Launcher
+- ✅ Apple Launcher
+- ✅ ChromeOS (Crostini, x86_64)
 
 **Launcher Features**
 - ✅ Automatic Updates

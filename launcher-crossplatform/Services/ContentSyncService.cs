@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Net.Http.Json;
 
 namespace HVMCLauncher.CrossPlatform.Services;
 
@@ -19,6 +20,7 @@ public sealed class ContentSyncService
     {
         HvmcPaths.Ensure();
         var index=await GetIndexAsync(ct);
+        if(index is null) { _log.Info("Geen goedgekeurde centrale modpackrelease beschikbaar; bestaande content blijft ongewijzigd."); return; }
         var state=await ReadJsonAsync(HvmcPaths.ContentState,ct);
         var manifest=await ReadJsonAsync(HvmcPaths.ContentManifest,ct);
         var old=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
@@ -72,22 +74,44 @@ public sealed class ContentSyncService
         _log.Info("HVMC content + Fabric-runtime synchronisatie voltooid.");
     }
 
-    private async Task<ContentIndex> GetIndexAsync(CancellationToken ct)
+    private async Task<ContentIndex?> GetIndexAsync(CancellationToken ct)
     {
-        var url=$"https://raw.githubusercontent.com/{Repo}/{Branch}/content-index.json"; Exception? last=null;
-        for(var attempt=1;attempt<=3;attempt++)
+        using var approvedResponse = await _http.GetAsync("https://accounts.hvmc.nl/v1/launcher/releases/modpack/current", ct);
+        if (approvedResponse.StatusCode == System.Net.HttpStatusCode.NotFound)
+            return null;
+        approvedResponse.EnsureSuccessStatusCode();
+
+        var approved = await approvedResponse.Content.ReadFromJsonAsync<ApprovedModpackRelease>(cancellationToken: ct)
+            ?? throw new InvalidOperationException("HVMC-server retourneerde geen goedgekeurde modpackrelease.");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(approved.SourceRef ?? "", "^[a-fA-F0-9]{40}$"))
+            throw new InvalidOperationException("De goedgekeurde modpackbron bevat geen geldige commit-SHA.");
+
+        var url = $"https://raw.githubusercontent.com/{Repo}/{approved.SourceRef}/content-index.json";
+        Exception? last = null;
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
             try
             {
-                using var response=await _http.GetAsync(url,ct); response.EnsureSuccessStatusCode();
-                var index=JsonSerializer.Deserialize<ContentIndex>(await response.Content.ReadAsStringAsync(ct),JsonOptions)
-                    ?? throw new InvalidOperationException("GitHub content-index.json is ongeldig.");
-                if(index.Files.Count==0) throw new InvalidOperationException("GitHub content-index.json bevat geen bestanden.");
-                return index;
+                using var response = await _http.GetAsync(url, ct);
+                response.EnsureSuccessStatusCode();
+                var index = await response.Content.ReadFromJsonAsync<ContentIndex>(JsonOptions, ct)
+                    ?? throw new InvalidOperationException("Goedgekeurde content-index is ongeldig.");
+                if (index.Files.Count == 0)
+                    throw new InvalidOperationException("Goedgekeurde content-index bevat geen bestanden.");
+                return index with
+                {
+                    Version = approved.Version,
+                    SourceRef = approved.SourceRef,
+                    Files = index.Files.Select(file => file with { SourceRef = approved.SourceRef }).ToList()
+                };
             }
-            catch(Exception ex){last=ex;if(attempt<3)await Task.Delay(Math.Min(2*attempt,5)*1000,ct);}
+            catch (Exception ex)
+            {
+                last = ex;
+                if (attempt < 3) await Task.Delay(Math.Min(2 * attempt, 5) * 1000, ct);
+            }
         }
-        throw new InvalidOperationException($"GitHub content-index kon niet worden geladen: {last?.Message}",last);
+        throw new InvalidOperationException($"Goedgekeurde content-index kon niet worden geladen: {last?.Message}", last);
     }
 
     private async Task DownloadAsync(string url,string destination,string sha,CancellationToken ct)
@@ -127,8 +151,9 @@ public sealed class ContentSyncService
         return string.Join('/',parts);
     }
 
-    private sealed record ContentIndex(string TreeSha,string Version,List<ContentFile> Files);
-    private sealed record ContentFile(string Path,string Sha){public string Download=>$"https://raw.githubusercontent.com/{Repo}/{Branch}/{Path}";}
+    private sealed record ApprovedModpackRelease(string Version,string SourceRef);
+    private sealed record ContentIndex(string TreeSha,string Version,List<ContentFile> Files,string SourceRef = "");
+    private sealed record ContentFile(string Path,string Sha,string SourceRef = ""){public string Download=>$"https://raw.githubusercontent.com/{Repo}/{SourceRef}/{Path}";}
     private static readonly JsonSerializerOptions JsonOptions=new(){PropertyNameCaseInsensitive=true};
     private static async Task<JsonElement?> ReadJsonAsync(string path,CancellationToken ct)
     {
