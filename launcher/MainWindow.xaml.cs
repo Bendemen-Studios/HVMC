@@ -798,36 +798,42 @@ public partial class MainWindow : Window
             // Local version bookkeeping must never block startup.
         }
 
+        string? approvedTag = null;
         try
         {
-            // Use a tiny cache-busting query instead of forcing no-cache
-            // headers. This keeps the request fresh without unnecessarily
-            // forcing extra proxy/CDN work.
-            var versionUrl = $"https://raw.githubusercontent.com/Bendemen-Studios/HVMC/main/version.txt?startup={DateTimeOffset.UtcNow.Ticks}";
-            using var versionRequest = new HttpRequestMessage(HttpMethod.Get, versionUrl);
             using var versionCts = new CancellationTokenSource(LauncherVersionCheckTimeout);
-            using var versionResponse = await _http.SendAsync(versionRequest, HttpCompletionOption.ResponseHeadersRead, versionCts.Token);
+            using var versionResponse = await _http.GetAsync(
+                "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current",
+                versionCts.Token);
+
+            if (versionResponse.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                WriteLauncherLog("Geen goedgekeurde HVMC-launcherrelease beschikbaar; GitHub-versies worden niet automatisch uitgerold.");
+                return false;
+            }
             if (!versionResponse.IsSuccessStatusCode)
             {
-                WriteLauncherLog($"Launcher releasecontrole overgeslagen: version.txt gaf HTTP {(int)versionResponse.StatusCode}.");
+                WriteLauncherLog($"Goedgekeurde launcherreleasecontrole overgeslagen: HTTP {(int)versionResponse.StatusCode}.");
                 return false;
             }
 
-            var remoteText = (await versionResponse.Content.ReadAsStringAsync()).Trim();
-            if (!Version.TryParse(remoteText, out var parsedRemoteVersion))
+            using var releaseJson = JsonDocument.Parse(await versionResponse.Content.ReadAsStringAsync());
+            var root = releaseJson.RootElement;
+            var remoteText = root.GetProperty("version").GetString() ?? "";
+            approvedTag = root.GetProperty("sourceRef").GetString();
+            if (!Version.TryParse(remoteText, out var parsedRemoteVersion) ||
+                approvedTag != $"v{parsedRemoteVersion.Major}.{parsedRemoteVersion.Minor}")
             {
-                WriteLauncherLog($"Launcher releasecontrole overgeslagen: ongeldige remote versie '{remoteText}'.");
+                WriteLauncherLog("De HVMC-server retourneerde een ongeldige goedgekeurde launcherrelease.");
                 return false;
             }
 
             remoteVersion = parsedRemoteVersion;
-            WriteLauncherLog($"Launcherversies vergeleken: lokaal {currentVersion} / remote {remoteVersion}.");
+            WriteLauncherLog($"Goedgekeurde launcherversies vergeleken: lokaal {currentVersion} / remote {remoteVersion}.");
         }
         catch (Exception ex)
         {
-            // An unavailable release check must never block an otherwise
-            // working launcher. The normal content updater has its own check.
-            WriteLauncherLog($"Launcher releasecontrole kon niet worden uitgevoerd: {ex.Message}");
+            WriteLauncherLog($"Goedgekeurde launcherreleasecontrole kon niet worden uitgevoerd: {ex.Message}");
             return false;
         }
 
@@ -840,7 +846,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        var tag = $"v{remoteVersion}";
+        var tag = approvedTag!;
         var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC.exe";
 
         SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
