@@ -74,7 +74,7 @@ async function loadGithubReleases(){
   try{
     const data=await api('/v1/admin/releases/github?channel='+encodeURIComponent(channel)+'&q='+encodeURIComponent(query));
     githubCandidates=data.items||[];
-    $('githubReleaseGrid').innerHTML=githubCandidates.map((x,i)=>'<article class="card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Modpack commit '+x.sourceRef.slice(0,8))+'</div><span class="pill off">'+esc(x.minecraftVersion?'Minecraft '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta">Bron: '+esc(x.sourceRef)+'<br>Datum: '+esc(x.publishedAt||'Onbekend')+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Selecteren / importeren</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">Open GitHub</a></div></article>').join('')||'<div class="msg">Geen passende versies gevonden.</div>';
+    $('githubReleaseGrid').innerHTML=githubCandidates.map((x,i)=>'<article class="card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Modpack commit '+x.sourceRef.slice(0,8))+'</div><span class="pill off">'+esc(x.minecraftVersion?'Minecraft '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta">Bron: '+esc(x.sourceRef)+'<br>Datum: '+esc(x.publishedAt||'Onbekend')+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Importeren als concept</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">Open GitHub</a></div></article>').join('')||'<div class="msg">Geen passende versies gevonden.</div>';
     $('githubReleaseMsg').textContent=githubCandidates.length+' GitHub-versies gevonden. Selecteer een versie om deze als concept klaar te zetten.';
   }catch(e){$('githubReleaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
   finally{$('githubPullBtn').disabled=false}
@@ -92,6 +92,7 @@ async function selectGithubRelease(index){
   }
   $('releaseMsg').innerHTML='<span class="ok">GitHub-versie geselecteerd. Controleer de versie en zet hem klaar ter goedkeuring.</span>';
   $('releaseVersion').focus();
+  await createRelease();
 }
 
 async function createRelease(){const channel=$('releaseChannel').value,version=$('releaseVersion').value.trim(),sourceRef=$('releaseRef').value.trim(),notes=$('releaseNotes').value.trim();if(!version||!sourceRef)return alert('Vul versie en bron in.');$('createReleaseBtn').disabled=true;try{await api('/v1/admin/releases',{method:'POST',body:JSON.stringify({channel,version,sourceRef,notes})});$('releaseVersion').value='';$('releaseRef').value='';$('releaseNotes').value='';$('releaseMsg').innerHTML='<span class="ok">Release gevalideerd en klaargezet. Deze is nog niet live.</span>';await loadReleases()}catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}finally{$('createReleaseBtn').disabled=false}}
