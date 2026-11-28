@@ -86,8 +86,9 @@ public partial class MainWindow : Window
     }
 
     private const string PoolApi = "https://accounts.hvmc.nl";
-    private const string MinecraftVersion = "26.2";
-    private const string FabricVersion = "0.19.3";
+    private string _minecraftVersion = "26.2";
+    private string _fabricVersion = "0.19.3";
+    private string _fabricProfile = "fabric-loader-0.19.3-26.2";
     private static readonly string LauncherVersion = App.AppVersion;
     private const int MaximumRamMb = 4096;
     private const int PcHeartbeatSeconds = 5;
@@ -158,7 +159,7 @@ public partial class MainWindow : Window
             SetStatus("Versie controleren...");
         }
 
-        WriteLauncherLog($"Launcher versie {LauncherVersion}, Minecraft {MinecraftVersion}, Fabric {FabricVersion}.");
+        WriteLauncherLog($"Launcher versie {LauncherVersion}, Minecraft {_minecraftVersion}, Fabric {_fabricVersion}.");
 
         // Start all network checks after the first frame is visible.
         // This call is intentionally fire-and-forget: the launcher must not
@@ -324,6 +325,7 @@ public partial class MainWindow : Window
             SetStatus("HVMC content synchroniseren...");
             WriteLauncherLog("HVMC content-updater starten.");
             await RunUpdaterAsync();
+            LoadModpackRuntimeState();
             WriteLauncherLog("HVMC content-updater voltooid.");
             SetStatus("Minecraft voorbereiden...");
             WriteLauncherLog("Minecraft-bestanden controleren/downloaden.");
@@ -341,10 +343,10 @@ public partial class MainWindow : Window
             var display = Forms.Screen.PrimaryScreen?.Bounds;
             var width = display?.Width ?? 1920;
             var height = display?.Height ?? 1080;
-            var fabricProfile = $"fabric-loader-{FabricVersion}-{MinecraftVersion}";
+            var fabricProfile = _fabricProfile;
             var fabricProfilePath = Path.Combine(minecraftPath.BasePath, "versions", fabricProfile, $"{fabricProfile}.json");
             if (!File.Exists(fabricProfilePath)) throw new InvalidOperationException($"Gebundelde Fabric ontbreekt: {fabricProfilePath}");
-            SetStatus($"Fabric {FabricVersion} controleren...");
+            SetStatus($"Fabric {_fabricVersion} / Minecraft {_minecraftVersion} controleren...");
             var process = await minecraftLauncher.InstallAndBuildProcessAsync(fabricProfile, new MLaunchOption
             {
                 Session = session,
@@ -513,7 +515,7 @@ public partial class MainWindow : Window
                     : $"Minecraft-download opnieuw proberen ({attempt}/3)...");
 
                 WriteMinecraftDownloadLog($"InstallAsync poging {attempt}/3 gestart.");
-                await launcher.InstallAsync(MinecraftVersion);
+                await launcher.InstallAsync(_minecraftVersion);
                 WriteMinecraftDownloadLog($"InstallAsync poging {attempt}/3 succesvol afgerond.");
                 WriteLauncherLog("Minecraft-bestanden zijn succesvol gecontroleerd/gedownload.");
                 return;
@@ -837,7 +839,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        if (remoteVersion <= currentVersion)
+        if (remoteVersion == currentVersion)
         {
             // Keep the local version file synchronized with the version that
             // is actually installed, but never downgrade it from a newer
@@ -846,7 +848,10 @@ public partial class MainWindow : Window
             return false;
         }
 
-        var tag = approvedTag!;
+        if (remoteVersion < currentVersion)
+            WriteLauncherLog($"Goedgekeurde launcher-downgrade geselecteerd: {currentVersion} -> {remoteVersion}.");
+
+        var tag = approvedTag!
         var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC.exe";
 
         SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
@@ -981,6 +986,30 @@ public partial class MainWindow : Window
         // must exit before HVMC.exe can be renamed/replaced.
         Environment.Exit(0);
     }
+    private void LoadModpackRuntimeState()
+    {
+        var statePath = Path.Combine(_root, "state.json");
+        if (!File.Exists(statePath))
+            throw new InvalidOperationException("De updater heeft geen modpackstatus opgeslagen.");
+
+        using var document = JsonDocument.Parse(File.ReadAllText(statePath));
+        var root = document.RootElement;
+        var minecraftVersion = root.GetProperty("minecraftVersion").GetString();
+        var fabricProfile = root.GetProperty("fabricProfile").GetString();
+        if (string.IsNullOrWhiteSpace(minecraftVersion) || string.IsNullOrWhiteSpace(fabricProfile) ||
+            !fabricProfile.StartsWith("fabric-loader-", StringComparison.Ordinal) ||
+            !fabricProfile.EndsWith("-" + minecraftVersion, StringComparison.Ordinal))
+            throw new InvalidOperationException("De goedgekeurde modpack bevat ongeldige Minecraft/Fabric-versiegegevens.");
+
+        var prefix = "fabric-loader-";
+        _minecraftVersion = minecraftVersion;
+        _fabricProfile = fabricProfile;
+        _fabricVersion = fabricProfile.Substring(prefix.Length, fabricProfile.Length - prefix.Length - minecraftVersion.Length - 1);
+        if (string.IsNullOrWhiteSpace(_fabricVersion))
+            throw new InvalidOperationException("De Fabric-versie kon niet uit het goedgekeurde profiel worden gelezen.");
+        WriteLauncherLog($"Goedgekeurde modpack runtime: Minecraft {_minecraftVersion}, Fabric {_fabricVersion}.");
+    }
+
     private async Task RunUpdaterAsync(bool forceRedownload = false)
     {
         ShowLoading(forceRedownload
