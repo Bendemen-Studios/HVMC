@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Net.Http.Json;
 
 namespace HVMCLauncher.CrossPlatform.Services;
 
