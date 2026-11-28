@@ -59,7 +59,7 @@ export function registerPasswordReset(app, db, {
     );
   `);
 
-  const allowedMasterEmails = new Set([...(allowedAdminEmails || []).map(normalizeEmail), normalizeEmail(adminEmail)].filter(Boolean));
+  const allowedMasterEmails = new Set([...Array.from(allowedAdminEmails || [], normalizeEmail), normalizeEmail(adminEmail)].filter(Boolean));
   const baseUrl = () => String(publicBaseUrl || `${process.env.PUBLIC_BASE_URL || ''}`).replace(/\/$/, '');
   const masterEmail = normalizeEmail(adminEmail);
   const genericMessage = 'Als het account bestaat en een e-mailadres heeft, ontvang je een wachtwoord-resetmail. Controleer ook je spammap.';
