@@ -132,6 +132,14 @@ jobs:
           bash -n packaging/chromeos/install.sh
           test -s packaging/chromeos/hvmc.desktop
           test -s packaging/chromeos/hvmc.svg
+          mkdir -p artifacts/chromeos
+          install -m 0755 artifacts/linux-x64/HVMC artifacts/chromeos/HVMC
+          install -m 0755 packaging/chromeos/install.sh artifacts/chromeos/install.sh
+          install -m 0644 packaging/chromeos/hvmc.desktop artifacts/chromeos/hvmc.desktop
+          install -m 0644 packaging/chromeos/hvmc.svg artifacts/chromeos/hvmc.svg
+          tar -C artifacts/chromeos -czf artifacts/HVMC-chromeos-x64.tar.gz HVMC install.sh hvmc.desktop hvmc.svg
+          tar -tzf artifacts/HVMC-chromeos-x64.tar.gz | grep -qx 'HVMC'
+          tar -tzf artifacts/HVMC-chromeos-x64.tar.gz | grep -qx 'install.sh'
       - uses: actions/upload-artifact@v4
         with:
           name: HVMC-linux-x64
