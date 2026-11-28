@@ -21,6 +21,8 @@ public sealed class AccountPoolClient : IDisposable
     private CancellationTokenSource? _pcHeartbeatCts;
     private CancellationTokenSource? _leaseHeartbeatCts;
 
+    public event Action? DeviceBlocked;
+
     public string ClientId { get; }
     public string? DeviceToken { get; private set; }
     public string? LeaseId { get; private set; }
@@ -108,6 +110,7 @@ public sealed class AccountPoolClient : IDisposable
             catch (DeviceBlockedException)
             {
                 _log.Error("PC heartbeat meldt dat deze pc is geblokkeerd.");
+                DeviceBlocked?.Invoke();
                 break;
             }
             catch (Exception ex)
@@ -233,6 +236,7 @@ public sealed class AccountPoolClient : IDisposable
             catch (DeviceBlockedException)
             {
                 _log.Error("Lease heartbeat meldt dat deze pc is geblokkeerd.");
+                DeviceBlocked?.Invoke();
                 break;
             }
             catch (Exception ex)
