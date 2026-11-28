@@ -839,7 +839,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        if (remoteVersion == currentVersion)
+        if (remoteVersion.Major == currentVersion.Major && remoteVersion.Minor == currentVersion.Minor)
         {
             // Keep the local version file synchronized with the version that
             // is actually installed, but never downgrade it from a newer
@@ -852,7 +852,8 @@ public partial class MainWindow : Window
             WriteLauncherLog($"Goedgekeurde launcher-downgrade geselecteerd: {currentVersion} -> {remoteVersion}.");
 
         var tag = approvedTag!
-        var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC.exe";
+        const string assetName = "HVMC-windows-x64.exe";
+        var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/{assetName}";
 
         SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
         SetStatus($"HVMC {tag} wordt automatisch bijgewerkt...");
@@ -885,6 +886,21 @@ public partial class MainWindow : Window
             var downloaded = new FileInfo(temp);
             if (downloaded.Length < 1_000_000)
                 throw new InvalidOperationException("De gedownloade HVMC-launcher lijkt ongeldig of te klein.");
+
+            var checksumUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC-SHA256SUMS.txt";
+            var checksumText = await _http.GetStringAsync(checksumUrl);
+            var checksumLine = checksumText.Split(new[] { '\\r', '\\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                .FirstOrDefault(parts => parts.Length >= 2 &&
+                    string.Equals(parts[^1].TrimStart('*'), assetName, StringComparison.Ordinal));
+            if (checksumLine is null || checksumLine[0].Length != 64 || !checksumLine[0].All(Uri.IsHexDigit))
+                throw new InvalidOperationException("SHA-256-checksum ontbreekt voor de Windows-launcher.");
+            await using (var checksumStream = File.OpenRead(temp))
+            {
+                var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
+                if (!actualHash.Equals(checksumLine[0], StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("SHA-256-controle van de Windows-launcher is mislukt.");
+            }
 
             SetStatus($"HVMC {tag} is gedownload. Launcher wordt stil bijgewerkt...");
             if (_playInProgress)
