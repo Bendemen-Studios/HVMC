@@ -115,6 +115,10 @@ public final class HvmcContentSync {
         }
         manifest.put("files", entries);
         writeAtomic(manifestFile, manifest.toString().getBytes(StandardCharsets.UTF_8));
+        File fabricProfile = new File(minecraftRoot, "versions/fabric-loader-0.19.3-26.2/fabric-loader-0.19.3-26.2.json");
+        if (!fabricProfile.isFile()) {
+            throw new IllegalStateException("De goedgekeurde Fabric 0.19.3 / Minecraft 26.2-installatie ontbreekt in de HVMC-contentrelease.");
+        }
         Log.i("HVMC", "Centrale modpackrelease " + version + " is gecontroleerd en gesynchroniseerd.");
     }
 
