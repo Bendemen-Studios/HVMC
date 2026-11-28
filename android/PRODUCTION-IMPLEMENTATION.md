@@ -26,14 +26,9 @@ The Windows/cross-platform implementation in `launcher-crossplatform/Services/Ac
 
 ## Critical authentication integration
 
-A successful lease response is not proof that Minecraft is logged in. The Android implementation must bridge the leased Minecraft session into the exact Amethyst/Pojav authentication/session abstraction used by the pinned upstream revision. The bridge must be covered by an integration test or a reproducible device test proving that the launched game uses the leased UUID and access token. Never fall back to an unrelated personal account picker or persist the access token beyond the active lease.
+A successful lease response is not proof that Minecraft is logged in. The current branch implements a narrow adapter in `HvmcLaunchSession.java`. The build overlays it into the pinned Amethyst package and replaces the `MainActivity.runCraft()` call to `Tools.launchMinecraft()`. The adapter fills only the transient `MinecraftAccount` instance with the leased username, access token, UUID and XUID; it does not call `save()`. This still needs a compiled integration test and a real server-backed gameplay test proving Minecraft uses the leased identity and that no upstream code serializes or logs the access token.
 
-Before implementing this adapter:
-- inspect the pinned Amethyst commit and locate its session/authentication injection point;
-- document whether the upstream layer refreshes, replaces, serializes or logs session tokens;
-- implement a narrow adapter and redact all token-bearing logs;
-- test a real launch against the HVMC server, then release the lease on normal exit.
-
+The adapter also provisions the Java major version declared by the selected Minecraft metadata through Amethyst's `NewJREUtil` before account acquisition. For the current pack this should provision Java 25, but ARM64 and x86_64 runtime installation and launch still require device validation.
 ## Lifecycle and recovery requirements
 
 - Start device heartbeat only after authorization; stop it when the app is closed.
@@ -79,7 +74,11 @@ Until every gate is checked with recorded test evidence, the app remains preview
 - stable per-install client ID;
 - device authorization using the existing 10-character code flow;
 - device token encrypted with an Android Keystore AES-GCM key;
-- status, device heartbeat, lease acquire, lease heartbeat and lease release calls;
+- status, device heartbeat, lease acquire, lease heartbeat and retrying lease release calls;
 - lease credentials kept in an in-memory object and never serialized by this adapter.
 
-The build script now overlays this client into the pinned Amethyst package and patches the `MainActivity.runCraft()` launch call through `HvmcLaunchSession`. That wrapper requests a one-time device code on first use, acquires a lease immediately before launch, injects the leased username/access token/UUID/XUID into the transient `MinecraftAccount` object, sends device and lease heartbeats while the game runs, and releases the lease when `Tools.launchMinecraft()` returns. It does not save the leased credentials into Amethyst's account files.\n\nThe network adapter is synchronous and the launch wrapper must be invoked from Amethyst's worker thread, not the Android main thread. Build and runtime validation are still required; this integration must not be described as production-ready until CI compiles it and real Chromebook launch tests confirm the injected identity.
+`HvmcContentSync.java` resolves the centrally approved release, fetches the content index from its pinned commit SHA, validates each Git blob SHA-1, periodically rechecks managed files and removes only files listed in the previous HVMC manifest. It also checks for the required Fabric 0.19.3 / Minecraft 26.2 profile.
+
+The build script overlays these classes, applies HVMC launcher icon assets and patches the Amethyst launch call. The wrapper provisions Java, synchronizes the approved pack, requests device authorization if needed, acquires a lease, injects the temporary account identity, sends device/lease heartbeats and releases the lease on normal exit. If consecutive heartbeats fail, the app terminates rather than letting Minecraft continue after the server-side lease may expire.
+
+The network adapters are synchronous and must run on Amethyst's launch worker thread, not the Android main thread. Build, runtime, crash-recovery and real Chromebook validation are still required. This integration is not production-ready until those checks pass.
