@@ -1006,12 +1006,21 @@ public partial class MainWindow : Window
     {
         var statePath = Path.Combine(_root, "state.json");
         if (!File.Exists(statePath))
-            throw new InvalidOperationException("De updater heeft geen modpackstatus opgeslagen.");
+        {
+            WriteLauncherLog("Geen eerdere modpackruntime gevonden; compatibele standaardruntime Minecraft 26.2 wordt gebruikt.");
+            return;
+        }
 
         using var document = JsonDocument.Parse(File.ReadAllText(statePath));
         var root = document.RootElement;
-        var minecraftVersion = root.GetProperty("minecraftVersion").GetString();
-        var fabricProfile = root.GetProperty("fabricProfile").GetString();
+        if (!root.TryGetProperty("minecraftVersion", out var minecraftElement) ||
+            !root.TryGetProperty("fabricProfile", out var profileElement))
+        {
+            WriteLauncherLog("Oude modpackstatus bevat geen versiegegevens; compatibele standaardruntime Minecraft 26.2 wordt gebruikt.");
+            return;
+        }
+        var minecraftVersion = minecraftElement.GetString();
+        var fabricProfile = profileElement.GetString();
         if (string.IsNullOrWhiteSpace(minecraftVersion) || string.IsNullOrWhiteSpace(fabricProfile) ||
             !fabricProfile.StartsWith("fabric-loader-", StringComparison.Ordinal) ||
             !fabricProfile.EndsWith("-" + minecraftVersion, StringComparison.Ordinal))
