@@ -28,7 +28,14 @@ public sealed class ContentSyncService
                 if(entry.TryGetProperty("path",out var p)&&entry.TryGetProperty("sha",out var s))
                     old[p.GetString()??""]=s.GetString()??"";
 
-        if(!forceRedownload && state?.TryGetProperty("remoteTreeSha",out var tree)==true &&
+        var lastIntegrityCheck = DateTimeOffset.MinValue;
+        if (state?.TryGetProperty("lastIntegrityCheck", out var lastCheck) == true &&
+            lastCheck.ValueKind == JsonValueKind.String)
+            DateTimeOffset.TryParse(lastCheck.GetString(), out lastIntegrityCheck);
+
+        var integrityCheckDue = DateTimeOffset.UtcNow - lastIntegrityCheck >= TimeSpan.FromHours(24);
+        if(!forceRedownload && !integrityCheckDue &&
+           state?.TryGetProperty("remoteTreeSha",out var tree)==true &&
            tree.GetString()==index.TreeSha && old.Count>0 &&
            File.Exists(Path.Combine(HvmcPaths.MinecraftRoot,"versions",FabricProfile,$"{FabricProfile}.json")))
         { _log.Info("HVMC content is al actueel."); return; }
@@ -41,7 +48,8 @@ public sealed class ContentSyncService
             var relative=SafeRelative(file.Path); remote.Add(relative); current[relative]=file.Sha;
             var destination=Path.Combine(HvmcPaths.MinecraftRoot,relative.Replace('/',Path.DirectorySeparatorChar));
             var manifestMatch=old.TryGetValue(relative,out var oldSha)&&oldSha==file.Sha;
-            if(forceRedownload || !File.Exists(destination) || (!manifestMatch&&!VerifyGitBlobSha(destination,file.Sha)))
+            var shouldVerify = integrityCheckDue || !manifestMatch;
+            if(forceRedownload || !File.Exists(destination) || (shouldVerify && !VerifyGitBlobSha(destination,file.Sha)))
                 await DownloadAsync(file.Download,destination,file.Sha,ct);
         }
 
@@ -54,7 +62,10 @@ public sealed class ContentSyncService
 
         var entries=current.OrderBy(x=>x.Key).Select(x=>new {path=x.Key,sha=x.Value}).ToArray();
         await File.WriteAllTextAsync(HvmcPaths.ContentManifest,JsonSerializer.Serialize(new {version=index.Version,files=entries,updated=DateTimeOffset.UtcNow}),ct);
-        await File.WriteAllTextAsync(HvmcPaths.ContentState,JsonSerializer.Serialize(new {installedVersion=index.Version,remoteTreeSha=index.TreeSha,updated=DateTimeOffset.UtcNow}),ct);
+        var integrityTimestamp = integrityCheckDue || forceRedownload
+            ? DateTimeOffset.UtcNow
+            : lastIntegrityCheck;
+        await File.WriteAllTextAsync(HvmcPaths.ContentState,JsonSerializer.Serialize(new {installedVersion=index.Version,remoteTreeSha=index.TreeSha,lastIntegrityCheck=integrityTimestamp,updated=DateTimeOffset.UtcNow}),ct);
 
         var fabric=Path.Combine(HvmcPaths.MinecraftRoot,"versions",FabricProfile,$"{FabricProfile}.json");
         if(!File.Exists(fabric)) throw new InvalidOperationException($"Gebundelde Fabric-installatie ontbreekt: content/versions/{FabricProfile}/{FabricProfile}.json");
