@@ -7,6 +7,7 @@ const LAUNCHER_ASSETS = [
   'HVMC-macos-x64.zip',
   'HVMC-macos-arm64.zip',
   'HVMC-linux-x64.tar.gz',
+  'HVMC-chromeos-x64.tar.gz',
   'HVMC-linux-arm64.tar.gz',
   'HVMC-SHA256SUMS.txt'
 ];
