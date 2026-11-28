@@ -191,6 +191,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     try {
       candidate = validateReleaseInput(req.body);
       await validateGitHubRelease(candidate);
+      if (candidate.channel === 'modpack') Object.assign(candidate, await getModpackMetadata(candidate.sourceRef));
     } catch (error) {
       return res.status(400).json({ error: error.message || 'Releasevalidatie mislukt.' });
     }
@@ -198,9 +199,9 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     const createdBy = String(principal?.username || 'admin').slice(0, 100);
     try {
       const result = db.prepare(`
-        INSERT INTO release_versions(channel,version,source_ref,notes,status,created_by,created_at)
-        VALUES (?,?,?,?, 'pending', ?, ?)
-      `).run(candidate.channel,candidate.version,candidate.sourceRef,candidate.notes,createdBy,new Date().toISOString());
+        INSERT INTO release_versions(channel,version,source_ref,notes,status,created_by,created_at,minecraft_version,fabric_profile)
+        VALUES (?,?,?,?, 'pending', ?, ?, ?, ?)
+      `).run(candidate.channel,candidate.version,candidate.sourceRef,candidate.notes,createdBy,new Date().toISOString(),candidate.minecraftVersion || null,candidate.fabricProfile || null);
       res.status(201).json({ ok: true, id: Number(result.lastInsertRowid), status: 'pending' });
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) return res.status(409).json({ error: 'Deze versie is al geregistreerd.' });
@@ -216,7 +217,8 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     if (!['pending','superseded'].includes(candidate.status))
       return res.status(409).json({ error: 'Deze release kan niet worden gepubliceerd.' });
     try {
-      await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref });\n      if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,id); }
+      await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref });
+      if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,id); }
     } catch (error) {
       return res.status(409).json({ error: 'Publicatie geblokkeerd: ' + (error.message || 'validatie mislukt.') });
     }
