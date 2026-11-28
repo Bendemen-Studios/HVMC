@@ -103,7 +103,7 @@ jobs:
           }
           Write-Host 'HVMCUpdater.ps1 syntax is valid.'
 
-  changed-paths:
+  changed_paths:
     name: Detect Android client changes
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -120,8 +120,8 @@ jobs:
 
   android-preview:
     name: Chromebook Android preview build
-    needs: changed-paths
-    if: needs.changed-paths.outputs.android == 'true'
+    needs: changed_paths
+    if: needs.changed_paths.outputs.android == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
