@@ -13,7 +13,32 @@ async function createFixture() {
     CREATE TABLE accounts (id INTEGER PRIMARY KEY, slot TEXT, label TEXT, microsoft_username TEXT);
     CREATE TABLE leases (id TEXT PRIMARY KEY, account_id INTEGER, client_id TEXT, expires_at TEXT);
   `);
-  registerPcManagement(app, db, () => true);
+  const authorize = (req, res) => {
+    const role = String(req.headers['x-test-role'] || 'admin');
+    if (role === 'unauthorized') { res.status(401).json({ error: 'unauthorized' }); return false; }
+    req.adminPrincipal = {
+      username: 'test',
+      role,
+      organizationId: req.headers['x-test-org'] ? Number(req.headers['x-test-org']) : null
+    };
+    return true;
+  };
+  const requireSuperAdmin = (req, res) => {
+    if (!authorize(req, res)) return false;
+    if (req.adminPrincipal.role !== 'admin') { res.status(403).json({ error: 'forbidden' }); return false; }
+    return true;
+  };
+  const requirePcWrite = (req, res) => {
+    if (!authorize(req, res)) return false;
+    if (req.adminPrincipal.role === 'org_viewer') { res.status(403).json({ error: 'read only' }); return false; }
+    return true;
+  };
+  registerPcManagement(app, db, {
+    requireAdmin: requireSuperAdmin,
+    requirePcRead: authorize,
+    requirePcWrite,
+    reservedAdminUsername: 'test-root'
+  });
   const server = await new Promise((resolve, reject) => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     instance.on('error', reject);
@@ -123,6 +148,139 @@ test('invalid and blocked device credentials are rejected', async () => {
       body: JSON.stringify({ clientId: 'blocked-pc' })
     });
     assert.equal(heartbeat.status, 403);
+  } finally {
+    await fixture.close();
+  }
+});
+
+function adminHeaders(role = 'admin', organizationId = null) {
+  return {
+    ...(role ? { 'x-test-role': role } : {}),
+    ...(organizationId !== null ? { 'x-test-org': String(organizationId) } : {})
+  };
+}
+
+async function issueOrgCode(baseUrl, organizationId, role = 'org_admin') {
+  const response = await fetch(`${baseUrl}/v1/admin/pc-codes`, {
+    method: 'POST',
+    headers: adminHeaders(role, organizationId)
+  });
+  assert.equal(response.status, 200);
+  return (await response.json()).code;
+}
+
+test('organization administrators can only see and manage their own PCs', async () => {
+  const fixture = await createFixture();
+  try {
+    const orgA = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('School A', new Date().toISOString()).lastInsertRowid);
+    const orgB = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('School B', new Date().toISOString()).lastInsertRowid);
+
+    const codeA = await issueOrgCode(fixture.baseUrl, orgA);
+    const codeB = await issueOrgCode(fixture.baseUrl, orgB);
+    const [registeredA, registeredB] = await Promise.all([
+      registerPc(fixture.baseUrl, 'school-a-pc', codeA),
+      registerPc(fixture.baseUrl, 'school-b-pc', codeB)
+    ]);
+    assert.equal(registeredA.status, 200);
+    assert.equal(registeredB.status, 200);
+    const pcA = await registeredA.json();
+    const pcB = await registeredB.json();
+
+    const listA = await fetch(`${fixture.baseUrl}/v1/admin/pcs`, { headers: adminHeaders('org_admin', orgA) });
+    assert.equal(listA.status, 200);
+    const visibleA = (await listA.json()).pcs;
+    assert.deepEqual(visibleA.map(pc => pc.client_id), ['school-a-pc']);
+
+    const orgListA = await fetch(`${fixture.baseUrl}/v1/admin/organizations`, { headers: adminHeaders('org_admin', orgA) });
+    assert.equal(orgListA.status, 200);
+    assert.deepEqual((await orgListA.json()).organizations.map(org => org.id), [orgA]);
+
+    const crossOrgPatch = await fetch(`${fixture.baseUrl}/v1/admin/pcs/${pcB.pcId}`, {
+      method: 'PATCH',
+      headers: { ...adminHeaders('org_admin', orgA), 'content-type': 'application/json' },
+      body: JSON.stringify({ blocked: true })
+    });
+    assert.equal(crossOrgPatch.status, 404);
+
+    const crossOrgDelete = await fetch(`${fixture.baseUrl}/v1/admin/pcs/${pcB.pcId}`, {
+      method: 'DELETE',
+      headers: adminHeaders('org_admin', orgA)
+    });
+    assert.equal(crossOrgDelete.status, 404);
+
+    const movePc = await fetch(`${fixture.baseUrl}/v1/admin/pcs/${pcA.pcId}`, {
+      method: 'PATCH',
+      headers: { ...adminHeaders('org_admin', orgA), 'content-type': 'application/json' },
+      body: JSON.stringify({ organizationId: orgB })
+    });
+    assert.equal(movePc.status, 403);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('organization viewers are read-only and cannot issue registration codes', async () => {
+  const fixture = await createFixture();
+  try {
+    const orgId = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Viewer School', new Date().toISOString()).lastInsertRowid);
+    const read = await fetch(`${fixture.baseUrl}/v1/admin/pcs`, { headers: adminHeaders('org_viewer', orgId) });
+    assert.equal(read.status, 200);
+
+    const code = await fetch(`${fixture.baseUrl}/v1/admin/pc-codes`, {
+      method: 'POST',
+      headers: adminHeaders('org_viewer', orgId)
+    });
+    assert.equal(code.status, 403);
+
+    const createOrg = await fetch(`${fixture.baseUrl}/v1/admin/organizations`, {
+      method: 'POST',
+      headers: { ...adminHeaders('org_viewer', orgId), 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Not allowed' })
+    });
+    assert.equal(createOrg.status, 403);
+  } finally {
+    await fixture.close();
+  }
+});
+
+test('super administrators can create organization admins without exposing password hashes', async () => {
+  const fixture = await createFixture();
+  try {
+    const orgId = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Managed School', new Date().toISOString()).lastInsertRowid);
+    const response = await fetch(`${fixture.baseUrl}/v1/admin/organizations/${orgId}/admins`, {
+      method: 'POST',
+      headers: { ...adminHeaders('admin'), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'school.manager',
+        email: 'manager@example.org',
+        password: 'a-long-test-password-123',
+        role: 'org_admin'
+      })
+    });
+    assert.equal(response.status, 201);
+    const created = await response.json();
+    assert.equal(created.role, 'org_admin');
+    assert.equal('password_hash' in created, false);
+
+    const stored = fixture.db.prepare('SELECT password_hash FROM organization_admins WHERE username=?').get('school.manager');
+    assert.ok(stored.password_hash.startsWith('scrypt$'));
+    assert.notEqual(stored.password_hash, 'a-long-test-password-123');
+
+    const listing = await fetch(`${fixture.baseUrl}/v1/admin/organizations/${orgId}/admins`, { headers: adminHeaders('admin') });
+    assert.equal(listing.status, 200);
+    assert.equal((await listing.json()).admins.length, 1);
+
+    const reserved = await fetch(`${fixture.baseUrl}/v1/admin/organizations/${orgId}/admins`, {
+      method: 'POST',
+      headers: { ...adminHeaders('admin'), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'test-root',
+        email: 'reserved@example.org',
+        password: 'a-long-test-password-456',
+        role: 'org_admin'
+      })
+    });
+    assert.equal(reserved.status, 409);
   } finally {
     await fixture.close();
   }
