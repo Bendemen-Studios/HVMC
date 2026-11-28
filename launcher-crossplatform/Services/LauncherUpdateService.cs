@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace HVMCLauncher.CrossPlatform.Services;
 
@@ -18,6 +19,10 @@ public sealed class LauncherUpdateService
         _log = log;
     }
 
+    private const string ReleaseApi = "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current";
+
+    private sealed record ApprovedRelease(string Version, string SourceRef, string Notes);
+
     public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
     {
         var currentPath = Environment.ProcessPath;
@@ -27,37 +32,47 @@ public sealed class LauncherUpdateService
         if (!Version.TryParse(App.AppVersion, out var current))
             return false;
 
-        Version remote;
+        ApprovedRelease? approved;
         try
         {
-            using var response = await _http.GetAsync(
-                $"https://raw.githubusercontent.com/{Repo}/main/version.txt", ct);
-
+            using var response = await _http.GetAsync(ReleaseApi, ct);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                _log.Info("Geen goedgekeurde HVMC-launcherrelease beschikbaar; automatische GitHub-updates zijn uitgeschakeld.");
+                return false;
+            }
             if (!response.IsSuccessStatusCode)
             {
-                _log.Info($"Launcher releasecontrole overgeslagen: version.txt gaf HTTP {(int)response.StatusCode}.");
+                _log.Info($"Goedgekeurde launcherreleasecontrole overgeslagen: HTTP {(int)response.StatusCode}.");
                 return false;
             }
 
-            var text = (await response.Content.ReadAsStringAsync(ct)).Trim();
-            if (!Version.TryParse(text, out remote))
+            approved = await response.Content.ReadFromJsonAsync<ApprovedRelease>(cancellationToken: ct);
+            if (approved is null ||
+                !Version.TryParse(approved.Version, out var parsed) ||
+                approved.SourceRef != $"v{parsed.Major}.{parsed.Minor}" ||
+                !Version.TryParse(approved.SourceRef.TrimStart('v'), out _))
             {
-                _log.Info($"Launcher releasecontrole overgeslagen: ongeldige remote versie '{text}'.");
+                _log.Error("De HVMC-server retourneerde een ongeldige goedgekeurde launcherrelease.");
                 return false;
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            _log.Info($"Launcher updatecontrole overgeslagen: {ex.Message}");
+            _log.Info($"Goedgekeurde launcherreleasecontrole overgeslagen: {ex.Message}");
             return false;
         }
 
-        if (remote <= current)
+        if (!Version.TryParse(approved.Version, out var remote) || remote <= current)
             return false;
 
-        var tag = $"v{remote}";
+        var tag = approved.SourceRef;
         var asset = GetAssetName();
-        var url = $"https://github.com/{Repo}/releases/download/{tag}/{asset}";
+        var url = $"https://github.com/{Repo}/releases/download/{Uri.EscapeDataString(tag)}/{asset}";
         var temp = Path.Combine(
             HvmcPaths.Root,
             $"HVMC-update-{Guid.NewGuid():N}{GetArchiveExtension()}");
@@ -71,10 +86,9 @@ public sealed class LauncherUpdateService
                 HttpCompletionOption.ResponseHeadersRead,
                 ct);
 
-            // version.txt can become visible a little before the release asset.
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
-                _log.Info($"HVMC {tag} bestaat al in version.txt, maar het releasebestand is nog niet klaar.");
+                _log.Info($"Goedgekeurde HVMC-release {tag} heeft nog geen asset {asset}.");
                 return false;
             }
 
