@@ -2,11 +2,11 @@
 
 ## Current milestone: reproducible preview build
 
-The Android build job is part of the existing cross-platform CI workflow and runs only when Android client files or this document change in a pull request.
+The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
 
 The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
 
-The workflow in `.github/workflows/quality.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. It changes only the Android application ID and displayed name to **HVMC Preview**. The preview still uses the upstream Amethyst icon and UI; full HVMC branding is a later milestone. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
+The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. It changes only the Android application ID and displayed name to **HVMC Preview**. The preview still uses the upstream Amethyst icon and UI; full HVMC branding is a later milestone. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
 
 **This APK is a technical preview only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** It still contains the upstream launcher's normal account-management flow.
 
