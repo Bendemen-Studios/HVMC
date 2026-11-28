@@ -133,7 +133,17 @@ public final class AccountPoolClient {
         JSONObject body = new JSONObject();
         body.put("clientId", getClientId());
         body.put("leaseId", lease.leaseId);
-        request("POST", "/v1/launcher/lease/release", body, true);
+        Exception last = null;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            try {
+                request("POST", "/v1/launcher/lease/release", body, true);
+                return;
+            } catch (Exception error) {
+                last = error;
+                if (attempt < 3) Thread.sleep(attempt * 500L);
+            }
+        }
+        throw new IllegalStateException("HVMC-account kon niet worden vrijgegeven; server-side lease expiry blijft actief.", last);
     }
 
     private JSONObject request(String method, String path, JSONObject body, boolean authorized) throws Exception {
