@@ -17,6 +17,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Wraps one Amethyst game run in one HVMC account-pool lease.
@@ -61,12 +62,19 @@ public final class HvmcLaunchSession {
         account.clientToken = "0";
         account.msaRefreshToken = "0";
 
+        AtomicInteger heartbeatFailures = new AtomicInteger();
         heartbeats.scheduleAtFixedRate(() -> {
             try {
                 pool.heartbeat("ChromeOS/Android", "HVMC");
                 pool.heartbeatLease(lease);
+                heartbeatFailures.set(0);
             } catch (Exception error) {
-                android.util.Log.w("HVMC", "Account-pool heartbeat failed; server lease expiry remains the fallback.");
+                int failures = heartbeatFailures.incrementAndGet();
+                android.util.Log.e("HVMC", "Account-pool heartbeat failed (" + failures + ").");
+                // Never allow a running client to outlive its server-side lease.
+                if (error instanceof SecurityException || failures >= 2) {
+                    android.util.Process.killProcess(android.os.Process.myPid());
+                }
             }
         }, 5, 5, TimeUnit.SECONDS);
 
