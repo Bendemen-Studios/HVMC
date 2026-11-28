@@ -64,7 +64,7 @@ export function inferMinecraftVersionFromModList(files) {
   const versions = new Set();
   for (const file of mods) {
     const name = file.path.split('/').pop();
-    for (const match of name.matchAll(/(?:mc|minecraft)[-_]?(\d+\.\d+(?:\.\d+)?)/ig)) versions.add(match[1]);
+    for (const match of name.matchAll(/(?:mc|minecraft)[-_]?(\d+\.\d+(?:\.\d+)?)/ig)) versions.add(match[1].replace(/\.0$/, ''));
   }
   if (versions.size !== 1) throw new Error(versions.size === 0
     ? 'Minecraft-versie kon niet uit de modlijst worden herkend.'
