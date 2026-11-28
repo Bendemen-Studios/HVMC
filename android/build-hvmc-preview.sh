@@ -30,7 +30,9 @@ git -C "$AMETHYST_DIR" submodule update --init --recursive
 actual_commit="$(git -C "$AMETHYST_DIR" rev-parse HEAD)"
 [[ "$actual_commit" == "$UPSTREAM_COMMIT" ]] || fail "Unexpected Amethyst revision: $actual_commit"
 
-[[ -f "$AMETHYST_DIR/app_pojavlauncher/src/main/assets/components/jre/jre" || -d "$AMETHYST_DIR/app_pojavlauncher/src/main/assets/components/jre" ]] || fail "JRE component directory missing. Fetch the pinned Amethyst JRE build artifact first."
+JRE_DIR="$AMETHYST_DIR/app_pojavlauncher/src/main/assets/components/jre"
+[[ -d "$JRE_DIR" ]] || fail "JRE component directory missing. Fetch the pinned Amethyst JRE build artifact first."
+find "$JRE_DIR" -type f -print -quit | grep -q . || fail "The upstream JRE component directory is empty."
 [[ -x "$AMETHYST_DIR/gradlew" ]] || chmod +x "$AMETHYST_DIR/gradlew"
 
 python3 - "$AMETHYST_DIR" "$APP_ID" "$APP_LABEL" <<'PY'
