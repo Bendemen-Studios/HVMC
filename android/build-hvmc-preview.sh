@@ -97,7 +97,25 @@ if source.count(old) != 1:
     raise SystemExit("Pinned Amethyst MainActivity launch hook changed; refusing an unsafe patch.")
 main_activity.write_text(source.replace(old, new), encoding="utf-8")
 
-print("[HVMC Android] Account-pool client and leased-session launch hook applied.")
+# Apply native HVMC launcher icon assets for legacy and adaptive-icon Android versions.
+branding = repo / "android/branding"
+res = upstream / "app_pojavlauncher/src/main/res"
+(res / "drawable").mkdir(parents=True, exist_ok=True)
+(res / "values").mkdir(parents=True, exist_ok=True)
+(res / "mipmap-anydpi").mkdir(parents=True, exist_ok=True)
+(res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
+(res / "drawable/hvmc_launcher_foreground.xml").write_text(
+    (branding / "hvmc_launcher_foreground.xml").read_text(encoding="utf-8"), encoding="utf-8")
+(res / "values/hvmc_colors.xml").write_text(
+    (branding / "hvmc_colors.xml").read_text(encoding="utf-8"), encoding="utf-8")
+icon = (branding / "hvmc_launcher_icon.xml").read_text(encoding="utf-8")
+(res / "mipmap-anydpi/ic_launcher.xml").write_text(icon, encoding="utf-8")
+(res / "mipmap-anydpi/ic_launcher_round.xml").write_text(icon, encoding="utf-8")
+adaptive = (branding / "ic_launcher_adaptive.xml").read_text(encoding="utf-8")
+(res / "mipmap-anydpi-v26/ic_launcher.xml").write_text(adaptive, encoding="utf-8")
+(res / "mipmap-anydpi-v26/ic_launcher_round.xml").write_text(adaptive, encoding="utf-8")
+
+print("[HVMC Android] Account-pool, content sync and HVMC branding overlays applied.")
 PY
 
 info "Generating Amethyst language resources..."
