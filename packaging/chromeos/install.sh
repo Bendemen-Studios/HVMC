@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-APP_NAME="HVMC School Launcher"
 INSTALL_DIR="${HOME}/.local/opt/hvmc"
 BIN_DIR="${HOME}/.local/bin"
 APP_DIR="${HOME}/.local/share/applications"
@@ -37,7 +36,8 @@ fi
 "${APT[@]}" install -y --no-install-recommends \
   libfontconfig1 libfreetype6 libgl1 libglx-mesa0 libx11-6 libxcb1 \
   libxext6 libxrender1 libxi6 libxrandr2 libxcursor1 libxinerama1 \
-  libxkbcommon0 libasound2
+  libxkbcommon0 libx11-xcb1 libxcb-render0 libxcb-shape0 libxcb-xfixes0 \
+  libice6 libsm6 libasound2
 
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 install -m 0755 "$SCRIPT_DIR/HVMC" "$INSTALL_DIR/HVMC"
@@ -55,18 +55,7 @@ exec "$APP" "$@"
 LAUNCHER
 chmod 0755 "$BIN_DIR/hvmc"
 
-cat > "$APP_DIR/hvmc.desktop" <<DESKTOP
-[Desktop Entry]
-Version=1.0
-Type=Application
-Name=HVMC School Launcher
-Comment=Start Minecraft via de centrale HVMC-server
-Exec=${BIN_DIR}/hvmc
-Icon=hvmc
-Terminal=false
-Categories=Game;Education;
-StartupNotify=true
-DESKTOP
+sed "s|^Exec=hvmc$|Exec=${BIN_DIR}/hvmc|" "$SCRIPT_DIR/hvmc.desktop" > "$APP_DIR/hvmc.desktop"
 chmod 0644 "$APP_DIR/hvmc.desktop"
 
 info "HVMC is geïnstalleerd."
