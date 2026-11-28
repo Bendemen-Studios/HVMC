@@ -13,8 +13,6 @@ on:
     paths:
       - 'launcher/**'
       - 'server/**'
-      - 'android/**'
-      - 'docs/chromeos.md'
       - 'HVMCUpdater.ps1'
       - '.github/workflows/**'
   workflow_dispatch:
