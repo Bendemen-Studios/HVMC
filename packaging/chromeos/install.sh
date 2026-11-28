@@ -33,11 +33,15 @@ else
 fi
 
 "${APT[@]}" update
+AUDIO_PACKAGE="libasound2"
+if ! apt-cache show "$AUDIO_PACKAGE" >/dev/null 2>&1; then
+  AUDIO_PACKAGE="libasound2t64"
+fi
 "${APT[@]}" install -y --no-install-recommends \
   libfontconfig1 libfreetype6 libgl1 libglx-mesa0 libx11-6 libxcb1 \
   libxext6 libxrender1 libxi6 libxrandr2 libxcursor1 libxinerama1 \
   libxkbcommon0 libx11-xcb1 libxcb-render0 libxcb-shape0 libxcb-xfixes0 \
-  libice6 libsm6 libasound2
+  libice6 libsm6 "$AUDIO_PACKAGE"
 
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 install -m 0755 "$SCRIPT_DIR/HVMC" "$INSTALL_DIR/HVMC"
