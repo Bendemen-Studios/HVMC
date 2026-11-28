@@ -69,6 +69,12 @@ if old not in xml:
     raise SystemExit("Expected upstream app_name resource not found.")
 strings.write_text(xml.replace(old, f'<string name="app_name" translatable="false">{label}</string>'), encoding="utf-8")
 
+manifest = root / "app_pojavlauncher/src/main/AndroidManifest.xml"
+manifest_xml = manifest.read_text(encoding="utf-8")
+if 'android:allowBackup="true"' not in manifest_xml:
+    raise SystemExit("Expected Amethyst backup setting not found; refusing an unsafe manifest patch.")
+manifest.write_text(manifest_xml.replace('android:allowBackup="true"', 'android:allowBackup="false"'), encoding="utf-8")
+
 if old_package in gradle.read_text(encoding="utf-8"):
     raise SystemExit("Upstream application ID replacement was incomplete.")
 PY
