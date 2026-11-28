@@ -16,7 +16,8 @@ function passwordHash(password) {
 export function registerPcManagement(app, db, {
   requireAdmin,
   requirePcRead,
-  requirePcWrite
+  requirePcWrite,
+  reservedAdminUsername = ''
 }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS organizations (
@@ -221,6 +222,7 @@ export function registerPcManagement(app, db, {
     const password = String(req.body?.password || '');
     const role = String(req.body?.role || 'org_admin');
     if (!/^[a-zA-Z0-9._-]{3,60}$/.test(username)) return res.status(400).json({ error: 'Gebruikersnaam moet 3-60 tekens bevatten (letters, cijfers, punt, _ of -).' });
+    if (username.toLowerCase() === String(reservedAdminUsername).toLowerCase()) return res.status(409).json({ error: 'Deze gebruikersnaam is gereserveerd.' });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'Vul een geldig e-mailadres in.' });
     if (password.length < 12 || password.length > 200) return res.status(400).json({ error: 'Wachtwoord moet minimaal 12 tekens bevatten.' });
     if (!['org_admin', 'org_viewer'].includes(role)) return res.status(400).json({ error: 'Ongeldige beheerdersrol.' });
