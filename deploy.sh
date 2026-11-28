@@ -205,6 +205,13 @@ if [[ "$HEALTH_OK" -ne 1 ]]; then
 fi
 
 rm -rf -- "$PREVIOUS_APP"
+
+# Keep the VPS copy of this updater current so the next update can be run
+# directly from /opt/hvmc-account-pool without a separate git checkout.
+if [[ -f "$TMP_DIR/repository/deploy.sh" ]]; then
+  install -m 0755 "$TMP_DIR/repository/deploy.sh" "$APP_ROOT/deploy.sh"
+fi
+
 log "Update completed successfully."
 log "Service: $SERVICE"
 log "Health check: http://127.0.0.1:$PORT/admin"
