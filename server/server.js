@@ -332,7 +332,15 @@ async function verifyMicrosoftIdToken(req) {
   if (!auth.startsWith('Bearer ')) throw Object.assign(new Error('Missing bearer token'), { status: 401 });
   const token = auth.slice(7).trim();
   const jwks = createRemoteJWKSet(new URL(`${MS_AUTHORITY}/discovery/v2.0/keys`));
-  const { payload } = await jwtVerify(token, jwks, { audience: MICROSOFT_CLIENT_ID, algorithms: ['RS256'] });
+  const consumerTenantId = '9188040d-6c67-4c5b-b112-36a304b66dad';
+  const { payload } = await jwtVerify(token, jwks, {
+    audience: MICROSOFT_CLIENT_ID,
+    issuer: `https://login.microsoftonline.com/${consumerTenantId}/v2.0`,
+    algorithms: ['RS256']
+  });
+  if (String(payload.tid || '') !== consumerTenantId) {
+    throw Object.assign(new Error('Token was not issued for a Microsoft consumer account'), { status: 401 });
+  }
   const oid = String(payload.oid || payload.sub || '');
   if (!oid) throw Object.assign(new Error('Token has no account identifier'), { status: 401 });
   return { oid, name: String(payload.name || ''), preferredUsername: String(payload.preferred_username || payload.email || '') };
