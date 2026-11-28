@@ -33,6 +33,12 @@ public final class HvmcLaunchSession {
         // is sufficient because the leased fields are injected immediately below.
         if (account == null) account = new MinecraftAccount();
 
+        // Ensure the exact Java major version required by the selected Minecraft
+        // metadata is installed before downloading the pack or reserving an account.
+        if (!NewJREUtil.installNewJreIfNeeded(activity, Tools.getVersionInfo(versionId))) {
+            throw new IllegalStateException("De vereiste Java-runtime kon niet worden geïnstalleerd.");
+        }
+
         // Sync the centrally approved modpack before reserving an account slot.
         HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
 
