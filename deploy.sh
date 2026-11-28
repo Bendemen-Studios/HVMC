@@ -161,6 +161,7 @@ SERVICE_STOPPED=1
 
 # Copy the database after stopping Node so SQLite WAL data is no longer changing.
 if [[ -f "$DB_PATH" ]]; then
+  DB_EXISTED_BEFORE=1
   mkdir -p "$BACKUP_DIR/database"
   cp -a "$DB_PATH" "$BACKUP_DIR/database/db.sqlite"
   for suffix in -wal -shm; do
