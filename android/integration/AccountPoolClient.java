@@ -62,7 +62,11 @@ public final class AccountPoolClient {
         }
     }
 
-    public boolean hasDeviceToken() {\n        return prefs.getString(DEVICE_TOKEN, null) != null;\n    }\n\n    public String getClientId() {
+    public boolean hasDeviceToken() {
+        return prefs.getString(DEVICE_TOKEN, null) != null;
+    }
+
+    public String getClientId() {
         return prefs.getString(CLIENT_ID, "");
     }
 
