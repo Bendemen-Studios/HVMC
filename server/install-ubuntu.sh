@@ -51,6 +51,7 @@ git clone --depth 1 "$REPO_URL" "$tmpdir/repo"
 rm -rf "$APP_DIR/app"
 mkdir -p "$APP_DIR/app"
 cp -a "$tmpdir/repo/server/." "$APP_DIR/app/"
+install -m 0755 "$tmpdir/repo/deploy.sh" "$APP_DIR/deploy.sh"
 rm -rf "$tmpdir"
 
 cd "$APP_DIR/app"
