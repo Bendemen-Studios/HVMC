@@ -321,7 +321,7 @@ function emailRateKey(req, email) {
   return `${String(req.ip || req.socket.remoteAddress || 'unknown')}|${email}`;
 }
 
-registerPcManagement(app, db, { requireAdmin, requirePcRead, requirePcWrite });
+registerPcManagement(app, db, { requireAdmin, requirePcRead, requirePcWrite, reservedAdminUsername: ADMIN_USERNAME });
 
 async function readJsonResponse(response, context) {
   const raw = await response.text();
