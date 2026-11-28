@@ -95,8 +95,18 @@ async function getModpackMetadata(sourceRef) {
     throw new Error('Fabric-profiel ' + profiles[0] + ' komt niet overeen met Minecraft ' + minecraftVersion + ' uit de modlijst.');
   return { minecraftVersion, fabricProfile: profiles[0], fileCount: index.files.length };
 }
-async function fetchGitHubCandidates(channel, query = '') {
+async function fetchGitHubCandidates(channel, query = '', filters = {}) {
   const q = String(query || '').trim().toLowerCase();
+  const olderThanDays = Math.max(0, Math.min(3650, Number(filters.olderThanDays) || 0));
+  const dateFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(filters.dateFrom || '')) ? String(filters.dateFrom) : '';
+  const cutoff = olderThanDays ? Date.now() - olderThanDays * 86400000 : 0;
+  const matchesDate = value => {
+    const time = Date.parse(value || '');
+    if (!Number.isFinite(time)) return false;
+    if (cutoff && time > cutoff) return false;
+    if (dateFrom && time < Date.parse(dateFrom + 'T00:00:00Z')) return false;
+    return true;
+  };
   if (channel === 'launcher') {
     const response = await fetch('https://api.github.com/repos/' + REPO + '/releases?per_page=100', {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HVMC-Release-Manager' }, signal: AbortSignal.timeout(12000)
@@ -104,8 +114,9 @@ async function fetchGitHubCandidates(channel, query = '') {
     if (!response.ok) throw new Error('GitHub-releases konden niet worden opgehaald.');
     const releases = await response.json();
     return releases.filter(r => !r.draft && !r.prerelease && /^v\d{1,3}\.\d{1,3}$/.test(r.tag_name || ''))
-      .filter(r => !q || [r.tag_name, r.name, r.body].some(v => String(v || '').toLowerCase().includes(q)))
-      .slice(0, q ? 100 : 5)
+      .filter(r => !q || [r.tag_name, r.name, r.body, r.published_at].some(v => String(v || '').toLowerCase().includes(q)))
+      .filter(r => (!cutoff && !dateFrom) || matchesDate(r.published_at))
+      .slice(0, (q || cutoff || dateFrom) ? 100 : 5)
       .map(r => ({ channel, version: r.tag_name.slice(1), sourceRef: r.tag_name, notes: String(r.body || '').slice(0, 4000), publishedAt: r.published_at, url: r.html_url }));
   }
   const response = await fetch('https://api.github.com/repos/' + REPO + '/commits?path=content-index.json&per_page=100', {
@@ -113,9 +124,10 @@ async function fetchGitHubCandidates(channel, query = '') {
   });
   if (!response.ok) throw new Error('GitHub modpackgeschiedenis kon niet worden opgehaald.');
   const commits = await response.json();
-  const matches = commits.filter(c => !q || [c.sha, c.commit?.message, c.commit?.author?.date].some(v => String(v || '').toLowerCase().includes(q)));
+  const matches = commits.filter(c => (!q || [c.sha, c.commit?.message, c.commit?.author?.date].some(v => String(v || '').toLowerCase().includes(q))) &&
+    ((!cutoff && !dateFrom) || matchesDate(c.commit?.author?.date)));
   const items = [];
-  for (const commit of matches.slice(0, q ? 25 : 5)) {
+  for (const commit of matches.slice(0, (q || cutoff || dateFrom) ? 25 : 5)) {
     try {
       const metadata = await getModpackMetadata(commit.sha);
       items.push({ channel, version: '', sourceRef: commit.sha, notes: String(commit.commit?.message || '').slice(0, 4000), publishedAt: commit.commit?.author?.date || null, url: commit.html_url, ...metadata });
@@ -191,7 +203,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     const channel = String(req.query.channel || '').toLowerCase();
     if (!CHANNELS.has(channel)) return res.status(400).json({ error: 'Ongeldig updatekanaal.' });
     try {
-      const items = await fetchGitHubCandidates(channel, req.query.q);
+      const items = await fetchGitHubCandidates(channel, req.query.q, { olderThanDays: req.query.olderThanDays, dateFrom: req.query.dateFrom });
       if (channel === 'modpack') {
         const latest = db.prepare("SELECT version FROM release_versions WHERE channel='modpack' ORDER BY created_at DESC,id DESC LIMIT 1").get();
         const suggestedVersion = suggestNextModpackVersion(latest?.version);
