@@ -8,7 +8,7 @@ The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAu
 
 The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. The build overlays the HVMC Android account-pool adapter, lease-bound Minecraft session injection and approved modpack synchronizer onto the pinned Amethyst runtime. Branding and the production UI are still incomplete. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
 
-**This APK is a technical preview only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** It still contains the upstream launcher's normal account-management flow.
+**This APK is an experimental integration build only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** The changes have not yet passed a successful CI build or real Chromebook gameplay test.
 
 ## Why the preview is not production-ready
 
@@ -35,7 +35,7 @@ The Android package can only run on Chromebooks where Android apps are supported
 
 ## Production implementation contract
 
-The detailed production architecture, exact account-pool API contract, Android token-storage requirements, Amethyst session-injection requirement, lifecycle rules and release gates are maintained in [PRODUCTION-IMPLEMENTATION.md](PRODUCTION-IMPLEMENTATION.md). This is the implementation contract; the preview remains non-production until every gate has test evidence.
+The detailed production architecture, exact account-pool API contract, Android token-storage requirements, Amethyst session-injection implementation, lifecycle rules and release gates are maintained in [PRODUCTION-IMPLEMENTATION.md](PRODUCTION-IMPLEMENTATION.md). This is the implementation contract; the preview remains non-production until every gate has test evidence.
 
 ## Production release requirements
 
