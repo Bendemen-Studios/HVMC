@@ -27,6 +27,12 @@ public sealed class LauncherUpdateService
     public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
     {
         var currentPath = Environment.ProcessPath;
+        if (OperatingSystem.IsLinux())
+        {
+            var appImagePath = Environment.GetEnvironmentVariable("APPIMAGE");
+            if (!string.IsNullOrWhiteSpace(appImagePath) && File.Exists(appImagePath)) currentPath = appImagePath;
+            else { _log.Info("Automatische Linux-update vereist starten via het officiële AppImage; handmatige installatie blijft beschikbaar."); return false; }
+        }
         if (string.IsNullOrWhiteSpace(currentPath) || !File.Exists(currentPath))
             return false;
 
@@ -68,8 +74,26 @@ public sealed class LauncherUpdateService
             return false;
         }
 
-        if (!Version.TryParse(approved.Version, out var remote) || remote <= current)
+        if (!Version.TryParse(approved.Version, out var remote))
             return false;
+        if (remote.Major == current.Major && remote.Minor == current.Minor)
+            return false;
+
+        if (remote.Major < current.Major || (remote.Major == current.Major && remote.Minor < current.Minor))
+            _log.Info($"Goedgekeurde downgrade geselecteerd: v{current} -> v{remote}.");
+        else
+            _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
+
+        if (OperatingSystem.IsMacOS())
+        {
+            _log.Info("Automatische macOS-downgrades vereisen installatie van het geselecteerde DMG-pakket; download dit handmatig vanaf GitHub.");
+            return false;
+        }
+        if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Architecture.X64)
+        {
+            _log.Info("Automatische Linux-updates zijn momenteel alleen beschikbaar voor x86_64.");
+            return false;
+        }
 
         var tag = approved.SourceRef;
         var asset = GetAssetName();
@@ -112,18 +136,9 @@ public sealed class LauncherUpdateService
 
             await VerifyReleaseChecksumAsync(tag, asset, temp, ct);
 
-            var extracted = Path.Combine(
-                HvmcPaths.Root,
-                $"HVMC-update-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(extracted);
-
-            ExtractArchive(temp, extracted);
-
-            var replacement = FindReplacement(extracted)
-                ?? throw new InvalidOperationException(
-                    "Het updatepakket bevat geen geschikte HVMC-launcher.");
-
-            await ScheduleReplacementAsync(replacement, currentPath, extracted);
+            // Current GitHub releases publish native executables/AppImages.
+            var replacement = temp;
+            await ScheduleReplacementAsync(replacement, currentPath);
             return true;
         }
         catch (OperationCanceledException)
@@ -141,23 +156,17 @@ public sealed class LauncherUpdateService
     private static string GetAssetName()
     {
         if (OperatingSystem.IsWindows())
-            return "HVMC-windows-x64.zip";
+            return "HVMC-windows-x64.exe";
 
-        var arch = RuntimeInformation.ProcessArchitecture;
+        if (OperatingSystem.IsLinux())
+            return "HVMC-linux-x86_64.AppImage";
 
-        if (OperatingSystem.IsMacOS())
-            return arch == Architecture.Arm64
-                ? "HVMC-macos-arm64.zip"
-                : "HVMC-macos-x64.zip";
-
-        return arch == Architecture.Arm64
-            ? "HVMC-linux-arm64.tar.gz"
-            : "HVMC-linux-x64.tar.gz";
+        throw new PlatformNotSupportedException("Voor dit platform is geen automatische launcher-update beschikbaar.");
     }
 
     private static string GetArchiveExtension()
     {
-        return OperatingSystem.IsLinux() ? ".tar.gz" : ".zip";
+        return OperatingSystem.IsWindows() ? ".exe" : ".AppImage";
     }
 
     private async Task VerifyReleaseChecksumAsync(

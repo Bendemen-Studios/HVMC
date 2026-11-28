@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReleaseInput } from '../release-management.js';
+import { validateReleaseInput, inferMinecraftVersionFromModList } from '../release-management.js';
 
 test('accepts a launcher release whose tag matches its version', () => {
   assert.deepEqual(
@@ -25,4 +25,23 @@ test('rejects launcher tags that do not match the submitted version', () => {
 
 test('rejects modpack refs that are not full commit SHAs', () => {
   assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef: 'main' }));
+});
+
+test('detects Minecraft version from the mod list filenames', () => {
+  assert.equal(inferMinecraftVersionFromModList([
+    { path: 'content/mods/sodium-fabric-0.9.2+mc26.2.jar' },
+    { path: 'content/mods/dynamic-fps-minecraft-26.2.0.jar' },
+    { path: 'content/mods/appleskin-fabric-mc26.2-3.0.10.jar' },
+    { path: 'content/config/options.txt' }
+  ]), '26.2');
+});
+
+test('rejects mod lists with missing or conflicting Minecraft versions', () => {
+  assert.throws(() => inferMinecraftVersionFromModList([
+    { path: 'content/mods/smart-fps-booster-2.0.0.jar' }
+  ]), /niet uit de modlijst/);
+  assert.throws(() => inferMinecraftVersionFromModList([
+    { path: 'content/mods/mod-mc26.2.jar' },
+    { path: 'content/mods/mod-mc26.3.jar' }
+  ]), /meerdere Minecraft-versies/);
 });

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<link rel="icon" href="/HV.ico" type="image/x-icon"><title>HVMC · Mijn profiel</title>
+<style>
+:root{font-family:Inter,system-ui,sans-serif;color:#20251f;background:#f7f5ef;--gold:#c9972e;--line:#dfd8c8;--muted:#68716a}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(180deg,#fffdf9,#f5f1e7);min-height:100vh}
+main{max-width:760px;margin:auto;padding:30px 18px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;gap:12px;align-items:center}.logo{width:48px;height:48px;object-fit:contain}.kicker{font-size:11px;letter-spacing:.15em;text-transform:uppercase;color:#b48725;font-weight:800}
+h1{font-size:28px;margin:3px 0}.muted{color:var(--muted);font-size:14px}.panel{background:#fffdf8;border:1px solid var(--line);border-radius:18px;padding:20px;margin-top:18px;box-shadow:0 12px 32px #51412012}
+h2{font-size:19px;margin:0 0 12px}label{display:block;font-size:13px;font-weight:700;margin:12px 0 6px}
+input{width:100%;padding:12px;border:1px solid #cfc6b2;border-radius:10px;background:white;font:inherit}
+button{border:0;border-radius:10px;padding:12px 16px;font-weight:800;cursor:pointer;background:linear-gradient(180deg,#e2b84b,#c9972e);color:#211b0e}
+button.secondary{background:white;border:1px solid #d6ccb8;color:#4c524d}.row{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}
+.msg{font-size:14px;color:var(--muted);margin-top:12px;white-space:pre-wrap}.hidden{display:none!important}.error{color:#9b3939}.success{color:#2e7c4a}
+@media(max-width:560px){main{padding:18px 12px}.panel{padding:15px}.top{align-items:flex-start}h1{font-size:24px}.row button{width:100%}}
+</style></head>
+<body><main>
+<header class="top"><div class="brand"><img class="logo" src="/HV.png" alt="HVMC"><div><div class="kicker">Bendemen Studios · HVMC</div><h1>Mijn profiel</h1><div class="muted">Accountgegevens en beveiliging</div></div></div><button class="secondary" onclick="location.href='/admin/pcs'">Terug naar dashboard</button></header>
+<section id="profilePanel" class="panel hidden"><h2>Accountgegevens</h2><div id="identity" class="muted">Profiel laden…</div><div class="row"><button id="sendReset">Wachtwoord-resetmail versturen</button></div><div class="msg">Om je wachtwoord te wijzigen sturen we altijd eerst een resetmail naar het e-mailadres dat aan je account is gekoppeld. Je huidige wachtwoord wordt niet direct aangepast.</div><div id="profileMsg" class="msg"></div></section>
+<section id="forgotPanel" class="panel hidden"><h2>Wachtwoord vergeten?</h2><p class="muted">Vul je gebruikersnaam of e-mailadres in. Als het account bestaat en een e-mailadres heeft, ontvang je een resetlink.</p><label for="identifier">Gebruikersnaam of e-mailadres</label><input id="identifier" autocomplete="username" maxlength="200"><div class="row"><button id="requestReset">Resetmail versturen</button><button class="secondary" onclick="location.href='/admin'">Terug naar inloggen</button></div><div id="forgotMsg" class="msg"></div></section>
+<section id="completePanel" class="panel hidden"><h2>Nieuw wachtwoord instellen</h2><p class="muted">Kies een nieuw wachtwoord voor je HVMC-account. De resetlink kan maar één keer worden gebruikt.</p><label for="newPassword">Nieuw wachtwoord</label><input id="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="200"><label for="confirmPassword">Bevestig nieuw wachtwoord</label><input id="confirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="200"><div class="row"><button id="completeReset">Wachtwoord opslaan</button></div><div id="completeMsg" class="msg"></div></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const params=new URLSearchParams(location.search);
+const resetToken=params.get('reset')||'';
+const session=localStorage.getItem('hvmc_admin_session')||'';
+async function post(url,body,authenticated=false){const headers={'content-type':'application/json'};if(authenticated&&session)headers.authorization='Bearer '+session;const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Er ging iets mis.');return data}
+function show(id){$(id).classList.remove('hidden')}
+function message(id,text,kind=''){ $(id).textContent=text;$(id).className='msg '+kind }
+async function loadProfile(){if(!session){location.href='/admin';return}try{const response=await fetch('/v1/admin/profile',{headers:{authorization:'Bearer '+session}});const data=await response.json().catch(()=>({}));if(!response.ok)throw new Error(data.error||'Log opnieuw in.');$('identity').textContent=data.username+' · '+(data.role==='admin'?'HVMC-beheerder':data.role==='org_viewer'?'Organisatie · alleen lezen':'Organisatiebeheerder')+(data.email?' · '+data.email:'');if(!data.canResetPassword){$('sendReset').disabled=true;message('profileMsg','Voor dit account is geen reset-e-mailadres ingesteld. Neem contact op met HVMC-beheer.','error')}show('profilePanel')}catch(error){localStorage.removeItem('hvmc_admin_session');location.href='/admin'}}
+$('sendReset').addEventListener('click',async()=>{const button=$('sendReset');button.disabled=true;try{const data=await post('/v1/admin/profile/password-reset',{},true);message('profileMsg',data.message,'success')}catch(error){message('profileMsg',error.message,'error')}finally{button.disabled=false}});
+$('requestReset').addEventListener('click',async()=>{const identifier=$('identifier').value.trim();if(!identifier){message('forgotMsg','Vul je gebruikersnaam of e-mailadres in.','error');return}const button=$('requestReset');button.disabled=true;try{const data=await post('/v1/admin/password-reset/request',{usernameOrEmail:identifier});message('forgotMsg',data.message,'success')}catch(error){message('forgotMsg',error.message,'error')}finally{button.disabled=false}});
+$('completeReset').addEventListener('click',async()=>{const password=$('newPassword').value,confirmation=$('confirmPassword').value;if(password!==confirmation){message('completeMsg','De wachtwoorden komen niet overeen.','error');return}const button=$('completeReset');button.disabled=true;try{const data=await post('/v1/admin/password-reset/complete',{token:resetToken,password});message('completeMsg',data.message+' Je wordt doorgestuurd naar de loginpagina.','success');$('newPassword').value='';$('confirmPassword').value='';setTimeout(()=>location.href='/admin',1800)}catch(error){message('completeMsg',error.message,'error')}finally{button.disabled=false}});
+if(resetToken){show('completePanel')}else if(session){loadProfile()}else{show('forgotPanel')}
+</script></body></html>

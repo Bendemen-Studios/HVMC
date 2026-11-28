@@ -9,6 +9,7 @@ import { registerPcManagement } from './pc-management.js';
 import { recoverRecentLeasesAfterRestart } from './lease-recovery.js';
 import { accountOrganizationPredicate } from './account-scope.js';
 import { registerReleaseManagement } from './release-management.js';
+import { registerPasswordReset } from './password-reset.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -21,6 +22,7 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false, dotfiles:
 app.get('/', (_req, res) => res.redirect('/admin'));
 app.get('/admin', (_req, res) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); res.set('Pragma', 'no-cache'); res.set('Expires', '0'); res.sendFile(path.join(__dirname, 'public', 'admin.html')); });
 app.get('/admin/', (_req, res) => res.redirect('/admin'));
+app.get('/profile', (_req, res) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); res.sendFile(path.join(__dirname, 'public', 'profile.html')); });
 app.get('/admin/pcs', (_req, res) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); res.set('Pragma', 'no-cache'); res.set('Expires', '0'); res.sendFile(path.join(__dirname, 'public', 'pc-admin.html')); });
 app.get('/admin/pcs/', (_req, res) => res.redirect('/admin/pcs'));
 
@@ -29,6 +31,7 @@ const DB_PATH = process.env.DB_PATH || './hvmc-pool.db';
 const MICROSOFT_CLIENT_ID = String(process.env.MICROSOFT_CLIENT_ID || '');
 const ADMIN_TOKEN = String(process.env.ADMIN_TOKEN || '');
 const ADMIN_USERNAME = String(process.env.ADMIN_USERNAME || 'bendemen');
+const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const ADMIN_PASSWORD_HASH = String(process.env.ADMIN_PASSWORD_HASH || '');
 const DEFAULT_LEASE_SECONDS = Math.min(Math.max(Number(process.env.LEASE_SECONDS || 30), 15), 60);
 const LEASE_RECOVERY_LOOKBACK_MS = Math.max(Number(process.env.LEASE_RECOVERY_LOOKBACK_SECONDS || 600), 60) * 1000;
@@ -347,6 +350,14 @@ function emailRateKey(req, email) {
 
 registerPcManagement(app, db, { requireAdmin, requirePcRead, requirePcWrite, reservedAdminUsername: ADMIN_USERNAME });
 registerReleaseManagement(app, db, { requireAdmin });
+registerPasswordReset(app, db, {
+  requirePcRead,
+  adminUsername: ADMIN_USERNAME,
+  adminEmail: ADMIN_EMAIL,
+  allowedAdminEmails: EMAIL_AUTH_ALLOWED,
+  sendEmail: message => getEmailTransporter().sendMail(message),
+  publicBaseUrl: process.env.PUBLIC_BASE_URL || ''
+});
 
 // Organization records are created by PC management before this tenant-scoped migration.
 try { db.exec('ALTER TABLE accounts ADD COLUMN organization_id INTEGER REFERENCES organizations(id) ON DELETE RESTRICT'); } catch {}
@@ -506,7 +517,8 @@ app.post('/v1/admin/login', (req, res) => {
   const username = String(req.body?.username || '').trim();
   const password = String(req.body?.password || '');
   let principal = null;
-  if (safeEqual(username, ADMIN_USERNAME) && verifyPassword(password)) {
+  const storedAdminPasswordHash = db.prepare("SELECT value FROM pool_meta WHERE key='admin_password_hash_override'").get()?.value || ADMIN_PASSWORD_HASH;
+  if (safeEqual(username, ADMIN_USERNAME) && verifyPassword(password, storedAdminPasswordHash)) {
     principal = { username: ADMIN_USERNAME, role: 'admin', organizationId: null, email: null };
   } else {
     const organizationAdmin = db.prepare(

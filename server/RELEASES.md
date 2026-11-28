@@ -23,14 +23,14 @@ The launcher client downloads the approved tag and verifies the cross-platform a
    - Channel: **Centrale modpack**
    - Version: the modpack release number
    - Source: the full commit SHA
-4. The API checks the index structure and file hashes before the candidate can be saved.
+4. The API checks the index structure and file hashes before the candidate can be saved. It derives the Minecraft version from the version markers in the mod JAR filenames, rejects mixed/ambiguous mod lists, and verifies that the bundled Fabric profile matches the detected Minecraft version. The selected Minecraft/Fabric versions are returned to launchers; they are no longer fixed in the cross-platform launcher.
 5. Review and approve the candidate. Every organization then receives the same published modpack from that immutable commit through `/v1/launcher/releases/modpack/current`.
 
 ## Safety behavior
 
 - Candidate creation never publishes a release.
 - Publishing revalidates the source before switching the channel's active release.
-- The previous published release remains in history as **Eerdere versie** and can be republished as a rollback.
+- The dashboard shows the latest five GitHub versions per channel. Use the GitHub search field to find older stable launcher releases or earlier commits that changed `content-index.json`, then import the selected source as a pending candidate. The stored release history is searchable as well. The previous published release remains in history as **Eerdere versie**; select **Instellen als huidige versie** to roll back to it. The launcher updater applies the selected older launcher release automatically on the next launcher start.
 - Rejected candidates remain in history.
 - If no approved release exists, launcher updates are not downloaded and modpack synchronization does not follow the moving `main` branch.
 - Organization accounts, PCs and permissions remain separate; release channels are global to the shared server.

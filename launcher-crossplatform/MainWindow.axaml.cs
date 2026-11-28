@@ -110,21 +110,10 @@ public partial class MainWindow : Window
 
     private static bool ShouldCheckLauncherUpdate()
     {
-        try
-        {
-            if (!File.Exists(HvmcPaths.LauncherUpdateCheck))
-                return true;
-
-            var text = File.ReadAllText(HvmcPaths.LauncherUpdateCheck).Trim();
-            if (!DateTimeOffset.TryParse(text, out var lastCheck))
-                return true;
-
-            return DateTimeOffset.UtcNow - lastCheck >= TimeSpan.FromHours(6);
-        }
-        catch
-        {
-            return true;
-        }
+        // The approved release can intentionally move backwards when an admin
+        // selects an older stable version. Check on every start so rollbacks do
+        // not wait for the former six-hour update throttle.
+        return true;
     }
 
     private static void SaveLauncherUpdateCheck()
@@ -211,6 +200,7 @@ public partial class MainWindow : Window
                 _minecraftProcess = await _minecraft.PrepareAndBuildAsync(
                     lease,
                     _content.FabricProfile,
+                    _content.MinecraftVersion,
                     width,
                     height);
 
