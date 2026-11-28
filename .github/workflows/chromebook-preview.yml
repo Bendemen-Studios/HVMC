@@ -2,7 +2,7 @@ name: Chromebook Android preview
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/chromeos-production-foundation]
     paths:
       - "android/**"
       - "docs/chromeos.md"
