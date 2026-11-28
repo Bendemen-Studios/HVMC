@@ -196,6 +196,9 @@ export function registerPcManagement(app, db, {
   app.delete('/v1/admin/organizations/:id', (req, res) => {
     if (!requireAdmin(req, res)) return;
     const id = Number(req.params.id);
+    if (db.prepare('SELECT 1 FROM accounts WHERE organization_id=? LIMIT 1').get(id)) {
+      return res.status(409).json({ error: 'Verplaats eerst alle accounts uit deze organisatie voordat je de organisatie verwijdert.' });
+    }
     db.prepare('DELETE FROM admin_sessions WHERE organization_id=?').run(id);
     db.prepare('DELETE FROM organizations WHERE id=?').run(id);
     res.json({ ok: true });
