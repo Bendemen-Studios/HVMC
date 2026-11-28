@@ -555,6 +555,17 @@ app.post('/v1/admin/email/verify', (req, res) => {
   if (code.length !== 6 || !safeEqual(stored.hash, hashAuthCode(code))) return res.status(401).json({ error: 'Onjuiste inlogcode.' });
   emailAuthCodes.delete(challengeId);
   emailAuthChallenges.delete(challengeId);
+  if (challenge.principal.role !== 'admin') {
+    const currentAdmin = db.prepare(
+      'SELECT role,organization_id AS organizationId,email,active FROM organization_admins WHERE username=?'
+    ).get(challenge.principal.username);
+    if (!currentAdmin || !currentAdmin.active ||
+        currentAdmin.role !== challenge.principal.role ||
+        Number(currentAdmin.organizationId) !== Number(challenge.principal.organizationId) ||
+        normalizeEmail(currentAdmin.email) !== normalizeEmail(challenge.principal.email)) {
+      return res.status(401).json({ error: 'Dit organisatieaccount is gewijzigd of uitgeschakeld. Log opnieuw in.' });
+    }
+  }
   createAdminSession(res, challenge.principal);
 });
 
