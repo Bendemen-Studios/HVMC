@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Builds a clearly labelled HVMC preview from a pinned Amethyst source revision.
-# This is not a production launcher: HVMC account-pool integration is not yet present.
+# Builds an experimental HVMC Android client from a pinned Amethyst source revision.
+# Account-pool authorization and lease injection are included; this is not yet production-ready.
 
 readonly UPSTREAM_URL="https://github.com/AngelAuraMC/Amethyst-Android.git"
 readonly UPSTREAM_COMMIT="9423d6054115767b56de7ed0b83ed18fc1eba3c2"
@@ -69,8 +69,59 @@ if old not in xml:
     raise SystemExit("Expected upstream app_name resource not found.")
 strings.write_text(xml.replace(old, f'<string name="app_name" translatable="false">{label}</string>'), encoding="utf-8")
 
+manifest = root / "app_pojavlauncher/src/main/AndroidManifest.xml"
+manifest_xml = manifest.read_text(encoding="utf-8")
+if 'android:allowBackup="true"' not in manifest_xml:
+    raise SystemExit("Expected Amethyst backup setting not found; refusing an unsafe manifest patch.")
+manifest.write_text(manifest_xml.replace('android:allowBackup="true"', 'android:allowBackup="false"'), encoding="utf-8")
+
 if old_package in gradle.read_text(encoding="utf-8"):
     raise SystemExit("Upstream application ID replacement was incomplete.")
+PY
+
+# Overlay the HVMC Android account-pool client and lease-bound launch adapter.
+python3 - "$ROOT_DIR" "$AMETHYST_DIR" <<'PY'
+from pathlib import Path
+import sys
+
+repo = Path(sys.argv[1])
+upstream = Path(sys.argv[2])
+java_root = upstream / "app_pojavlauncher/src/main/java/net/kdt/pojavlaunch"
+java_root.mkdir(parents=True, exist_ok=True)
+
+for name in ("AccountPoolClient.java", "HvmcLaunchSession.java", "HvmcContentSync.java"):
+    source = repo / "android/integration" / name
+    if not source.is_file():
+        raise SystemExit(f"Missing HVMC Android integration source: {source}")
+    (java_root / name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+
+main_activity = java_root / "MainActivity.java"
+source = main_activity.read_text(encoding="utf-8")
+old = "Tools.launchMinecraft(this, minecraftAccount, minecraftProfile, versionId, requiredJavaVersion);"
+new = "HvmcLaunchSession.launch(this, minecraftAccount, minecraftProfile, versionId, requiredJavaVersion);"
+if source.count(old) != 1:
+    raise SystemExit("Pinned Amethyst MainActivity launch hook changed; refusing an unsafe patch.")
+main_activity.write_text(source.replace(old, new), encoding="utf-8")
+
+# Apply native HVMC launcher icon assets for legacy and adaptive-icon Android versions.
+branding = repo / "android/branding"
+res = upstream / "app_pojavlauncher/src/main/res"
+(res / "drawable").mkdir(parents=True, exist_ok=True)
+(res / "values").mkdir(parents=True, exist_ok=True)
+(res / "mipmap-anydpi").mkdir(parents=True, exist_ok=True)
+(res / "mipmap-anydpi-v26").mkdir(parents=True, exist_ok=True)
+(res / "drawable/hvmc_launcher_foreground.xml").write_text(
+    (branding / "hvmc_launcher_foreground.xml").read_text(encoding="utf-8"), encoding="utf-8")
+(res / "values/hvmc_colors.xml").write_text(
+    (branding / "hvmc_colors.xml").read_text(encoding="utf-8"), encoding="utf-8")
+icon = (branding / "hvmc_launcher_icon.xml").read_text(encoding="utf-8")
+(res / "mipmap-anydpi/ic_launcher.xml").write_text(icon, encoding="utf-8")
+(res / "mipmap-anydpi/ic_launcher_round.xml").write_text(icon, encoding="utf-8")
+adaptive = (branding / "ic_launcher_adaptive.xml").read_text(encoding="utf-8")
+(res / "mipmap-anydpi-v26/ic_launcher.xml").write_text(adaptive, encoding="utf-8")
+(res / "mipmap-anydpi-v26/ic_launcher_round.xml").write_text(adaptive, encoding="utf-8")
+
+print("[HVMC Android] Account-pool, content sync and HVMC branding overlays applied.")
 PY
 
 info "Generating Amethyst language resources..."
@@ -96,8 +147,8 @@ Upstream license: GNU LGPL v3
 HVMC application ID: $APP_ID.debug
 Displayed app label: $APP_LABEL (Debug)
 Build type: Android debug build, signed with the upstream debug signing configuration
-Source modifications: application ID and display-name branding only
-Not implemented: HVMC device registration, account-pool lease injection, central modpack enforcement, approved in-app update enforcement
+Source modifications: HVMC launcher icon/name, Android Keystore account-pool client, one-time device authorization, Java runtime preflight, approved modpack sync with Git blob verification, lease-bound Minecraft session injection and heartbeat/release wrapper
+Not implemented: approved in-app update enforcement, production signing, full HVMC-native launcher UI and Chromebook device validation
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 
