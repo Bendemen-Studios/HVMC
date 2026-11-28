@@ -87,7 +87,7 @@ async function selectGithubRelease(index){
   $('releaseRef').value=item.sourceRef;
   $('releaseNotes').value=item.notes||'';
   if(item.channel==='modpack'&&!$('releaseVersion').value){
-    const suggested=prompt('Minecraft '+(item.minecraftVersion||'onbekend')+' is automatisch uit de modlijst herkend. Geef deze modpackrelease een versienummer (bijv. 1.5):','1.0');
+    const suggested=prompt('Minecraft '+(item.minecraftVersion||'onbekend')+' is automatisch uit de modlijst herkend. Geef deze modpackrelease een versienummer (bijv. 1.5):',(item.suggestedVersion||'1.0'));
     if(!suggested)return;
     $('releaseVersion').value=suggested.trim();
   }
