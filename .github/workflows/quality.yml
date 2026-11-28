@@ -36,6 +36,7 @@ jobs:
       - name: Check server JavaScript
         run: |
           node --check server/server.js
+          node --check server/release-management.js
           node --check server/pc-management.js
 
 
