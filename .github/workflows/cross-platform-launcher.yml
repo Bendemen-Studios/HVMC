@@ -2,7 +2,7 @@ name: Cross-platform launcher CI
 
 on:
   push:
-    branches: [cross-platform-development, feat/chromebook-amethyst-build-preview]
+    branches: [cross-platform-development]
   pull_request:
     branches: [main]
   workflow_dispatch:
