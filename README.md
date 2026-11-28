@@ -61,9 +61,9 @@ The organization remains responsible for its PCs and authorized users, while Ben
 - Windows x64
 - macOS Intel and Apple Silicon
 - Linux x64 and ARM64
-- ChromeOS on Intel/AMD x86_64 through the built-in Linux development environment (Crostini)
+- ChromeOS via a dedicated Android launcher (in development)
 
-ChromeOS installation instructions: [docs/chromeos.md](docs/chromeos.md). ChromeOS support requires Linux (Crostini) to be enabled by the device administrator.
+ChromeOS distribution plan: [docs/chromeos.md](docs/chromeos.md). The intended downloads are hosted in GitHub Releases: a directly installable APK and a school-managed private-app route through Managed Google Play. Crostini is not the supported ChromeOS path.
 
 ### Want to use the software for your organisation?
 
@@ -76,7 +76,7 @@ Mail then to info@bendemen.nl
 - ✅ Windows Launcher
 - ✅ Linux Launcher
 - ✅ Apple Launcher
-- ✅ ChromeOS (Crostini, x86_64)
+- ⭕ ChromeOS Android app (APK / Managed Google Play)
 
 **Launcher Features**
 - ✅ Automatic Updates

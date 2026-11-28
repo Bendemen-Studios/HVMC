@@ -1,78 +1,46 @@
-# HVMC op ChromeOS (Intel Chromebook)
+# HVMC op ChromeOS
 
-HVMC ondersteunt ChromeOS via de officiële Linux-ontwikkelomgeving van ChromeOS: **Linux (Crostini)**. Deze installatie is bedoeld voor Intel/AMD x86_64-Chromebooks. De launcher gebruikt dezelfde centrale HVMC-server, accounts en modpack als Windows, macOS en Linux.
+## Doel
 
-## 1. Linux inschakelen
+HVMC krijgt een aparte Android-app voor Chromebooks. De bestaande Avalonia-desktoplauncher wordt niet via Crostini verpakt. De Android-app gebruikt een Minecraft Java-runtime die geschikt is voor Android/ChromeOS-hardware.
 
-1. Open ChromeOS **Instellingen**.
-2. Ga naar **Geavanceerd → Ontwikkelaars → Linux-ontwikkelomgeving**.
-3. Kies **Instellen** en rond de installatie af.
-4. Open de app **Terminal**.
+Als technische basis onderzoeken we [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), de actieve opvolger van de oorspronkelijke PojavLauncher. Amethyst ondersteunt Minecraft Java, Fabric en recente Minecraft-versies. HVMC moet daar nog de eigen organisatie-/pc-registratie, accountpool, centrale modpack en goedgekeurde updates op aansluiten. Alleen de upstream-app hernoemen is dus niet voldoende voor een officiële HVMC-release.
 
-Werk Debian en de basispakketten bij:
+## Distributie
 
-```bash
-sudo apt update
-sudo apt full-upgrade -y
-sudo apt install -y ca-certificates curl tar
-```
+Alle officiële bestanden worden gepubliceerd bij **GitHub Releases** van deze repository. Er komen twee distributieroutes:
 
-Zorg dat Linux voldoende schijfruimte heeft voor Minecraft, de centrale modpack en tijdelijke updates. Geef de Linux-omgeving bij ChromeOS-instellingen zo nodig meer opslagruimte.
+1. **Rechtstreekse APK-download** — scholen downloaden het APK-bestand uit de officiële HVMC GitHub Release en installeren het op Chromebooks waarop Android-apps en installatie van het bestand door het schoolbeleid zijn toegestaan.
+2. **Managed Google Play** — dezelfde ondertekende APK wordt als private Android-app beschikbaar gemaakt. De schoolbeheerder kan deze daarna via Google Admin Console toestaan of geforceerd installeren.
 
-## 2. HVMC installeren
+Een APK-bestand uit GitHub verschijnt niet automatisch in Managed Google Play. De APK moet als private app worden gepubliceerd via de Google Play-/Managed Google Play-beheeromgeving. Google ondersteunt hiervoor het uploaden van een APK of AAB vanuit de Admin Console. Daarna kan de school de app aan gebruikers of organisatie-eenheden toewijzen.
 
-Download vanuit de officiële HVMC GitHub-release het bestand **HVMC-chromeos-x64.tar.gz**. Sla het op in **Linux-bestanden**.
+## Chromebook-compatibiliteit
 
-Open Terminal en voer uit:
+- De APK wordt gebouwd voor de Android-architecturen die door de gekozen runtime en de geteste Chromebooks worden ondersteund.
+- Android-appondersteuning moet op het Chromebook-model en in het schoolbeleid beschikbaar zijn.
+- Als de Play Store niet zichtbaar is maar Android-runtime wel actief is, kan directe APK-installatie mogelijk zijn als sideloading niet door de beheerder is geblokkeerd.
+- Chromebooks zonder Android-runtime kunnen geen APK uitvoeren. Er bestaat geen algemeen ChromeOS-installatiebestand dat een desktop-Java-runtime buiten Android of Linux kan installeren. Zulke apparaten vallen buiten de eerste Android-route en moeten apart worden onderzocht; Crostini is niet de standaardoplossing.
 
-```bash
-mkdir -p ~/Downloads/hvmc-chromeos
-tar -xzf ~/HVMC-chromeos-x64.tar.gz -C ~/Downloads/hvmc-chromeos
-cd ~/Downloads/hvmc-chromeos
-chmod +x install.sh
-./install.sh
-```
+## Release-eisen
 
-De installer:
-- controleert of het systeem Linux x86_64 is;
-- installeert de benodigde grafische Linux-bibliotheken;
-- installeert HVMC in `~/.local/opt/hvmc`;
-- maakt een app-snelkoppeling voor het ChromeOS-appmenu.
+Een officiële HVMC Chromebook-release mag pas worden gepubliceerd wanneer:
 
-Na installatie vind je **HVMC School Launcher** in het ChromeOS-appmenu onder Linux-apps. Je kunt de launcher ook starten vanuit Terminal met:
+- de Android-app herkenbaar als HVMC is gebrand;
+- de HVMC-aanmelding en apparaat-/organisatieautorisatie zijn geïntegreerd;
+- de app uitsluitend de door het dashboard goedgekeurde centrale modpackrelease gebruikt;
+- APK's reproduceerbaar zijn gebouwd en met de officiële HVMC-releasekey zijn ondertekend;
+- SHA-256-checksums in dezelfde GitHub Release staan;
+- installatie, update en verwijderen zijn getest op minimaal één ARM64- en één x86_64-Chromebook;
+- toetsenbord, touchpad/muis, fullscreen, schermrotatie en grafische renderer zijn getest.
 
-```bash
-~/.local/bin/hvmc
-```
+## Huidige status
 
-## 3. Eerste keer starten
+De eerdere Crostini-proef is verwijderd uit de releasepipeline en geldt niet als ChromeOS-ondersteuning. De Android-client en de officiële APK zijn nog in ontwikkeling; er wordt geen niet-geïntegreerde Amethyst-build als HVMC uitgebracht.
 
-1. Start HVMC School Launcher.
-2. Voer de organisatie-/pc-autorisatie uit wanneer daarom wordt gevraagd.
-3. Meld aan met de Microsoft-account die door HVMC wordt ondersteund.
-4. Laat HVMC de centrale modpack synchroniseren.
-5. Start Minecraft via de HVMC-knop.
+## Referenties
 
-De eerste start kan langer duren omdat Minecraft en de benodigde bestanden nog worden klaargezet.
-
-## 4. Grafische prestaties en beperkingen
-
-- Schakel **Linux-ontwikkelomgeving → GPU-acceleratie** in als jouw Chromebook deze optie aanbiedt.
-- Sluit zware Chrome-tabbladen en andere Linux-apps voordat je Minecraft start.
-- De daadwerkelijke Minecraft-prestaties hangen af van de Chromebook-GPU, het geheugen en de Crostini-GPU-ondersteuning.
-- Sommige Chromebooks of beheerde schoolapparaten blokkeren Linux, GPU-acceleratie of Microsoft-aanmeldvensters. Op zulke apparaten kan de launcher niet zelfstandig die ChromeOS-beperkingen opheffen.
-- Deze eerste ChromeOS-release ondersteunt Intel/AMD x86_64. ARM-Chromebooks krijgen pas ondersteuning na een aparte ARM-build en praktijktest.
-
-## Updates en verwijderen
-
-De launcher controleert zelf op door HVMC goedgekeurde updates. Je hoeft de installer niet bij elke update opnieuw uit te voeren.
-
-Verwijderen:
-
-```bash
-rm -rf ~/.local/opt/hvmc
-rm -f ~/.local/bin/hvmc ~/.local/share/applications/hvmc.desktop
-rm -f ~/.local/share/icons/hicolor/scalable/apps/hvmc.svg
-```
-
-Je Minecraft-map en HVMC-account-/apparaatinstellingen worden hierbij niet verwijderd.
+- [Amethyst-Android (LGPL-3.0)](https://github.com/AngelAuraMC/Amethyst-Android)
+- [Google: Android-apps implementeren op ChromeOS](https://support.google.com/chrome/a/answer/7131624)
+- [Google: privé-Android-apps publiceren](https://support.google.com/googleplay/android-developer/answer/9874937)
+- [Google: privé-Android-apps toevoegen via de Admin Console](https://knowledge.workspace.google.com/admin/devices/manage-private-android-apps-in-google-play)
