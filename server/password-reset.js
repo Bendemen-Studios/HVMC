@@ -126,7 +126,6 @@ export function registerPasswordReset(app, db, {
       try {
         const result = await issueReset(req, account);
         if (result.throttled) return res.json({ ok: true, message: genericMessage });
-        if (result.throttled) return res.status(429).json({ error: 'Er is recent al een resetmail aangevraagd. Wacht even en probeer opnieuw.' });
       } catch (error) {
         console.error('HVMC password reset email failed:', error?.message || error);
         return res.status(502).json({ error: 'De resetmail kon niet worden verzonden. Probeer het later opnieuw.' });
