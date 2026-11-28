@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Security.Cryptography;
 
 namespace HVMCLauncher.CrossPlatform.Services;
 
@@ -94,11 +95,7 @@ public sealed class LauncherUpdateService
             if (size < 1_000_000)
                 throw new InvalidOperationException("Nieuwe launcher is te klein of ongeldig.");
 
-            if (OperatingSystem.IsWindows())
-            {
-                await ScheduleReplacementAsync(temp, currentPath);
-                return true;
-            }
+            await VerifyReleaseChecksumAsync(tag, asset, temp, ct);
 
             var extracted = Path.Combine(
                 HvmcPaths.Root,
@@ -129,7 +126,7 @@ public sealed class LauncherUpdateService
     private static string GetAssetName()
     {
         if (OperatingSystem.IsWindows())
-            return "HVMC.exe";
+            return "HVMC-windows-x64.zip";
 
         var arch = RuntimeInformation.ProcessArchitecture;
 
@@ -145,8 +142,30 @@ public sealed class LauncherUpdateService
 
     private static string GetArchiveExtension()
     {
-        if (OperatingSystem.IsWindows()) return ".exe";
-        return OperatingSystem.IsMacOS() ? ".zip" : ".tar.gz";
+        return OperatingSystem.IsLinux() ? ".tar.gz" : ".zip";
+    }
+
+    private async Task VerifyReleaseChecksumAsync(
+        string tag, string asset, string filePath, CancellationToken ct)
+    {
+        var checksumUrl = $"https://github.com/{Repo}/releases/download/{tag}/HVMC-SHA256SUMS.txt";
+        using var response = await _http.GetAsync(checksumUrl, ct);
+        response.EnsureSuccessStatusCode();
+
+        var lines = await response.Content.ReadAsStringAsync(ct);
+        var expected = lines.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .FirstOrDefault(parts => parts.Length >= 2 &&
+                string.Equals(parts[^1].TrimStart('*'), asset, StringComparison.Ordinal));
+
+        if (expected is null || expected.Length < 2 ||
+            expected[0].Length != 64 || !expected[0].All(Uri.IsHexDigit))
+            throw new InvalidOperationException($"SHA-256-checksum ontbreekt voor {asset}.");
+
+        await using var stream = File.OpenRead(filePath);
+        var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream, ct));
+        if (!actual.Equals(expected[0], StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException($"SHA-256-controle mislukt voor {asset}.");
     }
 
     private static void ExtractArchive(string archive, string destination)
@@ -191,6 +210,10 @@ public sealed class LauncherUpdateService
 
     private static string? FindReplacement(string extracted)
     {
+        if (OperatingSystem.IsWindows())
+            return Directory.EnumerateFiles(extracted, "HVMC.exe", SearchOption.AllDirectories)
+                .FirstOrDefault();
+
         if (OperatingSystem.IsMacOS())
         {
             return Directory.EnumerateFiles(extracted, "HVMC", SearchOption.AllDirectories)
