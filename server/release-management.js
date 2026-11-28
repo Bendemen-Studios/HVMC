@@ -1,5 +1,3 @@
-import express from 'express';
-
 const REPO = 'Bendemen-Studios/HVMC';
 const CHANNELS = new Set(['launcher', 'modpack']);
 const VERSION_PATTERN = /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/;
@@ -21,6 +19,7 @@ export function validateReleaseInput(input) {
 
   if (!CHANNELS.has(channel)) throw new Error('Ongeldig updatekanaal.');
   if (!VERSION_PATTERN.test(version)) throw new Error('Gebruik een versienummer zoals 3.63.');
+  if (channel === 'launcher' && !/^\\d{1,3}\\.\\d{1,3}$/.test(version)) throw new Error('Launcherreleases gebruiken major.minor, bijvoorbeeld 3.63.');
   if (channel === 'launcher' && sourceRef !== `v${version}`)
     throw new Error('De launcherbron moet overeenkomen met de GitHub-tag v' + version + '.');
   if (channel === 'modpack' && !SHA_PATTERN.test(sourceRef))
