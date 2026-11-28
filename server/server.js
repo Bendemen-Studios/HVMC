@@ -8,6 +8,7 @@ import { jwtVerify, createRemoteJWKSet } from 'jose';
 import { registerPcManagement } from './pc-management.js';
 import { recoverRecentLeasesAfterRestart } from './lease-recovery.js';
 import { accountOrganizationPredicate } from './account-scope.js';
+import { registerReleaseManagement } from './release-management.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -323,6 +324,7 @@ function emailRateKey(req, email) {
 }
 
 registerPcManagement(app, db, { requireAdmin, requirePcRead, requirePcWrite, reservedAdminUsername: ADMIN_USERNAME });
+registerReleaseManagement(app, db, { requireAdmin });
 
 // Organization records are created by PC management before this tenant-scoped migration.
 try { db.exec('ALTER TABLE accounts ADD COLUMN organization_id INTEGER REFERENCES organizations(id) ON DELETE RESTRICT'); } catch {}
