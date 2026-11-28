@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>HVMC</AssemblyName>
     <RootNamespace>HVMCLauncher.CrossPlatform</RootNamespace>
-    <HVMCVersion>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\version.txt').Trim())</HVMCVersion>
+    <HVMCVersion>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../version.txt').Trim())</HVMCVersion>
     <Version>$(HVMCVersion)</Version>
     <AssemblyVersion>$(HVMCVersion)</AssemblyVersion>
     <FileVersion>$(HVMCVersion)</FileVersion>
