@@ -517,7 +517,8 @@ app.post('/v1/admin/login', (req, res) => {
   const username = String(req.body?.username || '').trim();
   const password = String(req.body?.password || '');
   let principal = null;
-  const storedAdminPasswordHash = db.prepare(\"SELECT value FROM pool_meta WHERE key='admin_password_hash_override'\").get()?.value || ADMIN_PASSWORD_HASH;\n  if (safeEqual(username, ADMIN_USERNAME) && verifyPassword(password, storedAdminPasswordHash)) {
+  const storedAdminPasswordHash = db.prepare("SELECT value FROM pool_meta WHERE key='admin_password_hash_override'").get()?.value || ADMIN_PASSWORD_HASH;
+  if (safeEqual(username, ADMIN_USERNAME) && verifyPassword(password, storedAdminPasswordHash)) {
     principal = { username: ADMIN_USERNAME, role: 'admin', organizationId: null, email: null };
   } else {
     const organizationAdmin = db.prepare(
