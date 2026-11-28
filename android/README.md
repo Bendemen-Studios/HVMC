@@ -2,6 +2,8 @@
 
 ## Current milestone: experimental HVMC integration build
 
+The Android build workflow is configured to run on this integration branch and on pull requests targeting `main`.
+
 The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
 
 The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
