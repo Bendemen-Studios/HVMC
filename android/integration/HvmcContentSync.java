@@ -18,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -198,8 +197,15 @@ public final class HvmcContentSync {
                     raw.getFD().sync();
                 }
                 if (!verifyGitBlob(temporary, expectedSha)) throw new SecurityException("Git SHA-controle mislukt voor " + destination.getName());
-                if (destination.exists() && !destination.delete()) throw new IllegalStateException("Oud bestand kan niet worden vervangen.");
-                if (!temporary.renameTo(destination)) throw new IllegalStateException("Download kan niet atomair worden geplaatst.");
+                File backup = new File(parent, destination.getName() + ".hvmc-backup");
+                if (backup.exists() && !backup.delete()) throw new IllegalStateException("Oude back-up kan niet worden opgeruimd.");
+                boolean hadDestination = destination.exists();
+                if (hadDestination && !destination.renameTo(backup)) throw new IllegalStateException("Bestaand bestand kan niet veilig worden vervangen.");
+                if (!temporary.renameTo(destination)) {
+                    if (hadDestination) backup.renameTo(destination);
+                    throw new IllegalStateException("Download kan niet atomair worden geplaatst.");
+                }
+                if (backup.exists()) backup.delete();
                 return;
             } catch (Exception error) {
                 last = error;
@@ -236,8 +242,15 @@ public final class HvmcContentSync {
             output.flush();
             output.getFD().sync();
         }
-        if (destination.exists() && !destination.delete()) throw new IllegalStateException("HVMC-manifest kan niet worden vervangen.");
-        if (!temporary.renameTo(destination)) throw new IllegalStateException("HVMC-manifest kan niet atomair worden geplaatst.");
+        File backup = new File(destination.getParentFile(), destination.getName() + ".bak");
+        if (backup.exists() && !backup.delete()) throw new IllegalStateException("Oude HVMC-manifestback-up kan niet worden opgeruimd.");
+        boolean hadDestination = destination.exists();
+        if (hadDestination && !destination.renameTo(backup)) throw new IllegalStateException("Bestaand HVMC-manifest kan niet worden vervangen.");
+        if (!temporary.renameTo(destination)) {
+            if (hadDestination) backup.renameTo(destination);
+            throw new IllegalStateException("HVMC-manifest kan niet atomair worden geplaatst.");
+        }
+        if (backup.exists()) backup.delete();
     }
 
     private static String safeRelative(String sourcePath) {
