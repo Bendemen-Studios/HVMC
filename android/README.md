@@ -1,12 +1,12 @@
 # HVMC Android / Chromebook client
 
-## Current milestone: reproducible preview build
+## Current milestone: experimental HVMC integration build
 
 The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
 
 The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
 
-The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. It changes only the Android application ID and displayed name to **HVMC Preview**. The preview still uses the upstream Amethyst icon and UI; full HVMC branding is a later milestone. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
+The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. The build overlays the HVMC Android account-pool adapter, lease-bound Minecraft session injection and approved modpack synchronizer onto the pinned Amethyst runtime. Branding and the production UI are still incomplete. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
 
 **This APK is a technical preview only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** It still contains the upstream launcher's normal account-management flow.
 
@@ -19,15 +19,15 @@ The desktop HVMC client currently performs the following operations:
 - Send a device heartbeat to `POST /v1/launcher/pc/heartbeat`.
 - Acquire, heartbeat and release an account-pool lease through the `/v1/launcher/lease/*` endpoints.
 
-The Android client must implement the same protocol, but store the device token using Android Keystore-backed encrypted storage rather than a plaintext file. It must also bridge the leased Minecraft access token and account identity into the Amethyst authentication/session layer. Merely registering a device or acquiring a lease is not enough: the game must launch with the leased account, and the lease must be released safely on game exit or recover after a crash.
+The Android integration now implements device authorization with Android Keystore-backed token encryption, status/heartbeat calls, lease acquire/heartbeat/release, and a launch wrapper that injects the leased identity into the transient Amethyst account object. The approved modpack synchronizer resolves the release API's pinned source commit, verifies each Git blob SHA-1 and only removes files owned by its previous manifest. These changes still require compilation and real-device proof.
 
-The client must also consume the single centrally approved modpack revision from the HVMC release API. It must not expose per-organization modpack choices or track a mutable Git branch.
+The Android client consumes the centrally approved modpack revision; it does not expose per-organization modpack choices or follow a mutable branch.
 
 ## Minecraft runtime
 
 HVMC's current central pack targets Minecraft **26.2** with Fabric Loader **0.19.3**. Minecraft 26.2 requires Java 25. Amethyst has a Java runtime manager with Java 25 support; the preview APK does not bundle the Java 25 runtime. First-launch runtime setup and Chromebook graphics compatibility must be tested on actual devices.
 
-The preview workflow obtains the upstream multi-architecture Java 8 component required by the upstream build. This build-time component is not a substitute for the Java 25 runtime required by Minecraft 26.2.
+The workflow obtains the upstream multi-architecture Java 8 component required by the upstream build. This build-time component is not a substitute for the Java 25 runtime required by Minecraft 26.2. Java 25 selection/provisioning still needs to be verified on supported Chromebooks.
 
 ## Chromebook compatibility
 
