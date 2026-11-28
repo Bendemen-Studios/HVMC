@@ -33,12 +33,6 @@ public final class HvmcLaunchSession {
         // is sufficient because the leased fields are injected immediately below.
         if (account == null) account = new MinecraftAccount();
 
-        // Ensure the exact Java major version required by the selected Minecraft
-        // metadata is installed before downloading the pack or reserving an account.
-        if (!NewJREUtil.installNewJreIfNeeded(activity, Tools.getVersionInfo(versionId))) {
-            throw new IllegalStateException("De vereiste Java-runtime kon niet worden geïnstalleerd.");
-        }
-
         AccountPoolClient pool = new AccountPoolClient(activity);
         if (!pool.hasDeviceToken()) {
             String code = requestAuthorizationCode(activity);
@@ -50,7 +44,13 @@ public final class HvmcLaunchSession {
 
         // Only authorized devices may download the centrally approved pack.
         // Sync before reserving a pool account so downloads do not hold a lease.
-        HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
+        versionId = HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
+        JMinecraftVersionList.Version approvedVersion = Tools.getVersionInfo(versionId);
+        int approvedJavaRequirement = approvedVersion.javaVersion != null
+                ? approvedVersion.javaVersion.majorVersion : javaRequirement;
+        if (!NewJREUtil.installNewJreIfNeeded(activity, approvedVersion)) {
+            throw new IllegalStateException("De vereiste Java-runtime kon niet worden geïnstalleerd.");
+        }
 
         AccountPoolClient.Lease lease = pool.acquireLease();
         ScheduledExecutorService heartbeats = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -87,7 +87,7 @@ public final class HvmcLaunchSession {
 
         try {
             Tools.launchMinecraft((androidx.appcompat.app.AppCompatActivity) activity,
-                    account, profile, versionId, javaRequirement);
+                    account, profile, versionId, approvedJavaRequirement);
         } finally {
             heartbeats.shutdownNow();
             try {
