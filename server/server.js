@@ -235,7 +235,7 @@ function getAdminPrincipal(req) {
   }
 
   const candidates = [];
-  const bearer = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '').trim();
+  const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   const cookieToken = getCookie(req, 'hvmc_admin_session');
   if (bearer) candidates.push(bearer);
   if (cookieToken && cookieToken !== bearer) candidates.push(cookieToken);
