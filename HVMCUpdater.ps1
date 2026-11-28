@@ -181,7 +181,15 @@ try {
     $missingLocal=@($oldEntries.Keys | Where-Object {
         -not (Test-Path -LiteralPath (Join-Path $MinecraftDir (Safe $_)))
     })
+    # Reuse the fast path only while the last full local integrity scan is
+    # recent. A matching remote tree does not prove that local files are intact.
+    $lastIntegrityCheck = [DateTime]::MinValue
+    if ($state -and $state.lastIntegrityCheck) {
+        try { $lastIntegrityCheck = [DateTime]::Parse([string]$state.lastIntegrityCheck).ToUniversalTime() } catch {}
+    }
+    $integrityCheckDue = ((Get-Date).ToUniversalTime() - $lastIntegrityCheck).TotalHours -ge 24
     $fastPath=(
+        -not $integrityCheckDue -and
         -not [string]::IsNullOrWhiteSpace([string]$state.remoteTreeSha) -and
         [string]$state.remoteTreeSha -eq $remoteTreeSha -and
         $oldEntries.Count -gt 0 -and
@@ -209,13 +217,10 @@ try {
         $destination=Join-Path $MinecraftDir $relative
         $expectedSha=[string]$file.sha
 
-        # If our previous manifest already knows this exact Git blob and the file exists,
-        # trust the manifest instead of re-reading and hashing the whole file.
-        # The remote tree SHA already proved that this content has not changed upstream.
-        $manifestMatch=($oldEntries.ContainsKey($relative) -and [string]$oldEntries[$relative] -eq $expectedSha)
-        if(-not(Test-Path -LiteralPath $destination)){
-            $downloadQueue += [pscustomobject]@{path=[string]$file.path;relative=$relative;destination=$destination;download=[string]$file.download;sha=$expectedSha}
-        } elseif(-not $manifestMatch -and -not(Test-GitBlobSha $destination $expectedSha)){
+        # Verify the actual local bytes during each scheduled integrity scan.
+        # The old manifest records what was installed; it is not proof that the
+        # file has not since been modified or corrupted.
+        if(-not(Test-Path -LiteralPath $destination) -or -not(Test-GitBlobSha $destination $expectedSha)){
             $downloadQueue += [pscustomobject]@{path=[string]$file.path;relative=$relative;destination=$destination;download=[string]$file.download;sha=$expectedSha}
         }
         $newManifest[$relative]=$expectedSha
@@ -231,7 +236,7 @@ try {
     foreach($oldPath in @($oldEntries.Keys)){if(-not $newManifest.ContainsKey($oldPath)){$obsolete=Join-Path $MinecraftDir (Safe $oldPath);if(Test-Path -LiteralPath $obsolete){Remove-Item -LiteralPath $obsolete -Force}}}
     $manifestFiles=foreach($key in ($newManifest.Keys|Sort-Object)){[pscustomobject]@{path=$key;sha=$newManifest[$key]}}
     SaveJson ([pscustomobject]@{version=$remoteVersion;files=@($manifestFiles);updated=(Get-Date).ToUniversalTime().ToString('o')}) $ManifestPath
-    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;remoteTreeSha=$remoteTreeSha;updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
+    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;remoteTreeSha=$remoteTreeSha;lastIntegrityCheck=(Get-Date).ToUniversalTime().ToString('o');updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
 
     if(-not(Test-Path -LiteralPath $fabricJson)){
         throw "Gebundelde Fabric-installatie ontbreekt: content/versions/$FabricProfile/$FabricProfile.json"
