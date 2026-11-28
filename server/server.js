@@ -157,10 +157,12 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   username TEXT NOT NULL,
   role TEXT NOT NULL,
   expires_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  organization_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expiry ON admin_sessions(expires_at);
 `);
+try { db.exec('ALTER TABLE admin_sessions ADD COLUMN organization_id INTEGER'); } catch {}
 const emailAuthCodes = new Map();
 const emailAuthChallenges = new Map();
 const emailAuthSendState = new Map();
@@ -226,22 +228,23 @@ function getSessionToken(req) {
   const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   return bearer || getCookie(req, 'hvmc_admin_session');
 }
-function isAdmin(req) {
+function getAdminPrincipal(req) {
   const legacy = String(req.headers['x-admin-token'] || '');
-  if (ADMIN_TOKEN && safeEqual(legacy, ADMIN_TOKEN)) return true;
+  if (ADMIN_TOKEN && safeEqual(legacy, ADMIN_TOKEN)) {
+    return { username: ADMIN_USERNAME, role: 'admin', organizationId: null };
+  }
 
-  // Prefer the bearer token when it is valid, but fall back to the persistent
-  // HttpOnly cookie. This keeps /admin and /admin/pcs authenticated when the
-  // browser has an old/stale localStorage token.
   const candidates = [];
-  const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+  const bearer = String(req.headers.authorization || '').replace(/^Bearer\\s+/i, '').trim();
   const cookieToken = getCookie(req, 'hvmc_admin_session');
   if (bearer) candidates.push(bearer);
   if (cookieToken && cookieToken !== bearer) candidates.push(cookieToken);
 
   for (const token of candidates) {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const session = sessions.get(token) || db.prepare('SELECT username,role,expires_at AS expiresAt FROM admin_sessions WHERE token_hash=?').get(tokenHash);
+    const session = sessions.get(token) || db.prepare(
+      'SELECT username,role,organization_id AS organizationId,expires_at AS expiresAt FROM admin_sessions WHERE token_hash=?'
+    ).get(tokenHash);
     if (!session) continue;
     const expiresAt = typeof session.expiresAt === 'number' ? session.expiresAt : Date.parse(session.expiresAt);
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
@@ -249,10 +252,19 @@ function isAdmin(req) {
       db.prepare('DELETE FROM admin_sessions WHERE token_hash=?').run(tokenHash);
       continue;
     }
-    sessions.set(token, { username: session.username, role: session.role, expiresAt });
-    return session.role === 'admin';
+    const principal = {
+      username: session.username,
+      role: session.role,
+      organizationId: session.organizationId == null ? null : Number(session.organizationId),
+      expiresAt
+    };
+    sessions.set(token, principal);
+    return principal;
   }
-  return false;
+  return null;
+}
+function isAdmin(req) {
+  return getAdminPrincipal(req)?.role === 'admin';
 }
 function requireAdmin(req, res) {
   if (!isAdmin(req)) {
@@ -261,19 +273,42 @@ function requireAdmin(req, res) {
   }
   return true;
 }
+function requirePcRead(req, res) {
+  const principal = getAdminPrincipal(req);
+  if (!principal || !['admin', 'org_admin', 'org_viewer'].includes(principal.role)) {
+    res.status(401).json({ error: 'unauthorized' });
+    return false;
+  }
+  req.adminPrincipal = principal;
+  return true;
+}
+function requirePcWrite(req, res) {
+  if (!requirePcRead(req, res)) return false;
+  if (req.adminPrincipal.role === 'org_viewer') {
+    res.status(403).json({ error: 'Deze beheerdersrol heeft alleen leesrechten.' });
+    return false;
+  }
+  return true;
+}
 function setAdminSessionCookie(res, token, maxAge) {
   const secure = 'HttpOnly; Secure; SameSite=Lax; Path=/';
   res.setHeader('Set-Cookie', `hvmc_admin_session=${encodeURIComponent(token)}; Max-Age=${Math.floor(maxAge / 1000)}; ${secure}`);
 }
-function createAdminSession(res) {
+function createAdminSession(res, principal = { role: 'admin', username: ADMIN_USERNAME, organizationId: null }) {
   const token = crypto.randomBytes(32).toString('base64url');
   const expiresAt = Date.now() + SESSION_TTL_MS;
   const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-  sessions.set(token, { role: 'admin', username: ADMIN_USERNAME, expiresAt });
-  db.prepare('INSERT OR REPLACE INTO admin_sessions (token_hash,username,role,expires_at,created_at) VALUES (?,?,?,?,?)')
-    .run(tokenHash, ADMIN_USERNAME, 'admin', new Date(expiresAt).toISOString(), new Date().toISOString());
+  const session = {
+    role: principal.role,
+    username: principal.username,
+    organizationId: principal.organizationId == null ? null : Number(principal.organizationId),
+    expiresAt
+  };
+  sessions.set(token, session);
+  db.prepare('INSERT OR REPLACE INTO admin_sessions (token_hash,username,role,expires_at,created_at,organization_id) VALUES (?,?,?,?,?,?)')
+    .run(tokenHash, session.username, session.role, new Date(expiresAt).toISOString(), new Date().toISOString(), session.organizationId);
   setAdminSessionCookie(res, token, SESSION_TTL_MS);
-  res.json({ ok: true, token, expiresAt: new Date(expiresAt).toISOString() });
+  res.json({ ok: true, token, expiresAt: new Date(expiresAt).toISOString(), role: session.role, organizationId: session.organizationId });
 }
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
@@ -285,7 +320,7 @@ function emailRateKey(req, email) {
   return `${String(req.ip || req.socket.remoteAddress || 'unknown')}|${email}`;
 }
 
-registerPcManagement(app, db, requireAdmin);
+registerPcManagement(app, db, { requireAdmin, requirePcRead, requirePcWrite });
 
 async function readJsonResponse(response, context) {
   const raw = await response.text();
