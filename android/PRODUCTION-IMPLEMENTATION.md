@@ -1,0 +1,74 @@
+# HVMC ChromeOS production implementation
+
+Status: implementation foundation; **not production-ready**.
+
+This document is the acceptance contract for the Android/ChromeOS client. The debug preview workflow is not an official launcher and must not be distributed to pupils.
+
+## Target architecture
+
+- Native Android APK based on the pinned Amethyst Android runtime.
+- HVMC owns the launcher identity, onboarding, device authorization, account-pool lifecycle, approved content selection and update policy.
+- Amethyst remains the Minecraft Java runtime/rendering layer. Do not fork or replace its authentication internals until the pinned source has been inspected and a narrow adapter can be tested.
+- Support Android runtime devices only. ChromeOS devices without Android support are out of scope for this APK.
+
+## Server contract (existing HVMC API)
+
+Base URL: `https://accounts.hvmc.nl`.
+
+1. Device authorization: `POST /v1/launcher/pc/register` with `clientId`, one-time `code`, and device name. Store returned `deviceToken` in Android Keystore-backed encrypted storage. Never log it or put it in ordinary preferences/files.
+2. Device status: `GET /v1/launcher/pc/status?clientId=...` with `x-hvmc-client-id` and `x-hvmc-device-token`.
+3. Device heartbeat: `POST /v1/launcher/pc/heartbeat` with device headers and OS/launcher versions.
+4. Acquire a lease: `POST /v1/launcher/lease/acquire` with device headers and `clientId`. The response contains `leaseId`, `username`, `minecraftAccessToken`, `uuid`, `xuid`, and `accountName`.
+5. Lease heartbeat: `POST /v1/launcher/lease/heartbeat` with device headers, `clientId`, and `leaseId`.
+6. Release: `POST /v1/launcher/lease/release` with device headers, `clientId`, and `leaseId`.
+
+The Windows/cross-platform implementation in `launcher-crossplatform/Services/AccountPoolClient.cs` is the protocol reference, not Android code to copy verbatim. Android secrets must be stored using Android Keystore and encrypted storage.
+
+## Critical authentication integration
+
+A successful lease response is not proof that Minecraft is logged in. The Android implementation must bridge the leased Minecraft session into the exact Amethyst/Pojav authentication/session abstraction used by the pinned upstream revision. The bridge must be covered by an integration test or a reproducible device test proving that the launched game uses the leased UUID and access token. Never fall back to an unrelated personal account picker or persist the access token beyond the active lease.
+
+Before implementing this adapter:
+- inspect the pinned Amethyst commit and locate its session/authentication injection point;
+- document whether the upstream layer refreshes, replaces, serializes or logs session tokens;
+- implement a narrow adapter and redact all token-bearing logs;
+- test a real launch against the HVMC server, then release the lease on normal exit.
+
+## Lifecycle and recovery requirements
+
+- Start device heartbeat only after authorization; stop it when the app is closed.
+- Acquire a lease immediately before launch; start lease heartbeat while the game runs.
+- Release in a `finally`/lifecycle cleanup path on normal exit and user cancellation.
+- Handle process death, Android activity recreation, suspend/resume and network loss. The server-side lease recovery/expiry remains the final safety net; client cleanup alone is insufficient.
+- Never permit a second simultaneous lease from the same client unless the server explicitly supports it.
+- Blocked/deleted devices must stop launch and show a clear school-safe message.
+
+## Central content and update policy
+
+Use only `GET /v1/launcher/releases/modpack/current` and the approved commit's `content-index.json`. Verify every downloaded Git blob SHA before atomic replacement. Do not track `main`, expose organization-specific pack selection, or overwrite user data outside the managed HVMC content directory. The current desktop implementation in `launcher-crossplatform/Services/ContentSyncService.cs` is the reference for approved-release resolution and Git blob verification.
+
+Minecraft profile target currently documented by the repository: Minecraft 26.2, Fabric Loader 0.19.3, Java 25. The preview's Java 8 build component is not the Java 25 runtime. Confirm that the pinned Android runtime can provision and launch Java 25 on both supported ABIs before claiming compatibility.
+
+## Production signing and distribution
+
+- Use a dedicated HVMC release signing key stored only in GitHub Actions secrets.
+- Never publish debug-signed APKs as production or use the debug key for updates.
+- Keep LGPL-3.0 notices and corresponding source/relinking materials for modified Amethyst components.
+- Publish APK and SHA-256 checksum as GitHub Release assets only after all release gates pass.
+- Managed Google Play publication is a separate school-admin action; a GitHub asset does not automatically appear in Managed Google Play.
+
+## Release gates
+
+- [ ] HVMC-branded Android UI, icon, application ID and onboarding.
+- [ ] Keystore-backed device-token storage; no secrets in logs.
+- [ ] Device registration, status, heartbeat and blocked-device handling.
+- [ ] Account lease acquire/heartbeat/release and crash/recovery behaviour.
+- [ ] Verified injection of the leased Minecraft identity into Amethyst.
+- [ ] Approved central modpack sync with integrity checks and safe rollback.
+- [ ] Java 25 runtime provisioning for Minecraft 26.2.
+- [ ] Signed release APK and reproducible build provenance.
+- [ ] ARM64 Chromebook install + launch + gameplay test.
+- [ ] x86_64 Chromebook install + launch + gameplay test.
+- [ ] Keyboard, mouse/touchpad, fullscreen, renderer, audio, suspend/resume and managed deployment tests.
+
+Until every gate is checked with recorded test evidence, the app remains preview-only.
