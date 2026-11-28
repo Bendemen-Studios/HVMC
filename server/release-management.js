@@ -69,7 +69,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','published','superseded','rejected')),
       created_by TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      published_at TEXT
+      published_at TEXT,
       UNIQUE(channel,version,source_ref)
     );
     CREATE INDEX IF NOT EXISTS idx_release_versions_channel ON release_versions(channel,status,created_at);
