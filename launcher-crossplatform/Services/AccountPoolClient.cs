@@ -83,7 +83,7 @@ public sealed class AccountPoolClient : IDisposable
             throw new InvalidOperationException("De accountserver gaf een ongeldige pc-token terug.");
 
         DeviceToken = result.DeviceToken.Trim();
-        File.WriteAllText(HvmcPaths.DeviceToken, DeviceToken);
+        SaveDeviceToken(DeviceToken);
         await SendPcHeartbeatAsync(ct);
     }
 
@@ -342,7 +342,7 @@ public sealed class AccountPoolClient : IDisposable
 
                 if (!string.Equals(path, HvmcPaths.DeviceToken, StringComparison.OrdinalIgnoreCase))
                 {
-                    try { File.WriteAllText(HvmcPaths.DeviceToken, value); } catch { }
+                    try { SaveDeviceToken(value); } catch { }
                 }
 
                 return value;
@@ -351,6 +351,21 @@ public sealed class AccountPoolClient : IDisposable
         }
 
         return null;
+    }
+
+    private static void SaveDeviceToken(string token)
+    {
+        File.WriteAllText(HvmcPaths.DeviceToken, token);
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                File.SetUnixFileMode(
+                    HvmcPaths.DeviceToken,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            }
+            catch (PlatformNotSupportedException) { }
+        }
     }
 
     private static bool IsValidHeaderValue(string? value) =>
