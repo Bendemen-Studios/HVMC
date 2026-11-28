@@ -364,14 +364,30 @@ async function profileFromAccessToken(accessToken, idToken) {
     const response = await fetch('https://graph.microsoft.com/v1.0/me?$select=id,displayName,userPrincipalName,mail', { headers: { Authorization: `Bearer ${accessToken}` } });
     if (response.ok) return await readJsonResponse(response, 'Microsoft Graph profile');
   } catch {}
+
+  // Never trust claims decoded from an unverified JWT. If Microsoft Graph is
+  // temporarily unavailable, validate the ID token signature and its audience,
+  // issuer and expiry before using any profile claims.
   if (idToken) {
     try {
-      const part = String(idToken).split('.')[1]?.replace(/-/g, '+').replace(/_/g, '/');
-      if (!part) return null;
-      const padded = part + '='.repeat((4 - (part.length % 4)) % 4);
-      const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
-      return { id: payload.oid || payload.sub, displayName: payload.name || '', userPrincipalName: payload.preferred_username || '', mail: payload.email || '' };
-    } catch {}
+      const consumerTenantId = '9188040d-6c67-4c5b-b112-36a304b66dad';
+      const jwks = createRemoteJWKSet(new URL(`${MS_AUTHORITY}/discovery/v2.0/keys`));
+      const { payload } = await jwtVerify(String(idToken), jwks, {
+        audience: MICROSOFT_CLIENT_ID,
+        issuer: `https://login.microsoftonline.com/${consumerTenantId}/v2.0`,
+        algorithms: ['RS256']
+      });
+      const id = String(payload.oid || payload.sub || '');
+      if (!id) return null;
+      return {
+        id,
+        displayName: String(payload.name || ''),
+        userPrincipalName: String(payload.preferred_username || ''),
+        mail: String(payload.email || '')
+      };
+    } catch (error) {
+      console.warn('Microsoft ID-token fallback rejected:', error?.code || error?.message || 'token validation failed');
+    }
   }
   return null;
 }
