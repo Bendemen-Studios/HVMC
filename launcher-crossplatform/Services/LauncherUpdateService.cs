@@ -27,6 +27,12 @@ public sealed class LauncherUpdateService
     public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
     {
         var currentPath = Environment.ProcessPath;
+        if (OperatingSystem.IsLinux())
+        {
+            var appImagePath = Environment.GetEnvironmentVariable("APPIMAGE");
+            if (!string.IsNullOrWhiteSpace(appImagePath) && File.Exists(appImagePath)) currentPath = appImagePath;
+            else { _log.Info("Automatische Linux-update vereist starten via het officiële AppImage; handmatige installatie blijft beschikbaar."); return false; }
+        }
         if (string.IsNullOrWhiteSpace(currentPath) || !File.Exists(currentPath))
             return false;
 
