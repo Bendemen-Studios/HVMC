@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Installs only the centrally approved HVMC content-index release.
@@ -64,7 +65,10 @@ public final class HvmcContentSync {
         File stateDir = new File(minecraftRoot, ".hvmc");
         if (!stateDir.exists() && !stateDir.mkdirs()) throw new IllegalStateException("HVMC-statusmap kan niet worden aangemaakt.");
         File manifestFile = new File(stateDir, "content-manifest.json");
-        Map<String, String> previous = readManifest(manifestFile);
+        JSONObject previousManifest = readManifestJson(manifestFile);
+        Map<String, String> previous = readManifest(previousManifest);
+        long lastIntegrityCheck = previousManifest == null ? 0L : previousManifest.optLong("lastIntegrityCheck", 0L);
+        boolean integrityCheckDue = System.currentTimeMillis() - lastIntegrityCheck >= TimeUnit.HOURS.toMillis(24);
         Map<String, String> current = new HashMap<>();
         Set<String> remotePaths = new HashSet<>();
 
@@ -81,8 +85,9 @@ public final class HvmcContentSync {
             if (!destination.getCanonicalPath().startsWith(minecraftRoot.getCanonicalPath() + File.separator)) {
                 throw new SecurityException("Content-pad ontsnapt uit Minecraft-map: " + relative);
             }
+            boolean manifestMatches = sha.equals(previous.get(relative));
             boolean mustDownload = !destination.isFile();
-            if (!mustDownload && !sha.equals(previous.get(relative))) {
+            if (!mustDownload && (!manifestMatches || integrityCheckDue)) {
                 mustDownload = !verifyGitBlob(destination, sha);
             }
             if (mustDownload) {
@@ -104,6 +109,7 @@ public final class HvmcContentSync {
         JSONObject manifest = new JSONObject();
         manifest.put("version", version);
         manifest.put("sourceRef", sourceRef);
+        manifest.put("lastIntegrityCheck", integrityCheckDue ? System.currentTimeMillis() : lastIntegrityCheck);
         JSONArray entries = new JSONArray();
         java.util.List<String> sorted = new java.util.ArrayList<>(current.keySet());
         java.util.Collections.sort(sorted);
@@ -140,11 +146,20 @@ public final class HvmcContentSync {
         }
     }
 
-    private static Map<String, String> readManifest(File file) {
-        Map<String, String> result = new HashMap<>();
-        if (!file.isFile()) return result;
+    private static JSONObject readManifestJson(File file) {
+        if (!file.isFile()) return null;
         try {
-            JSONObject manifest = new JSONObject(new String(readAll(new FileInputStream(file)), StandardCharsets.UTF_8));
+            return new JSONObject(new String(readAll(new FileInputStream(file)), StandardCharsets.UTF_8));
+        } catch (Exception error) {
+            Log.w("HVMC", "Oud contentmanifest kon niet worden gelezen; bestanden worden opnieuw gecontroleerd.");
+            return null;
+        }
+    }
+
+    private static Map<String, String> readManifest(JSONObject manifest) {
+        Map<String, String> result = new HashMap<>();
+        if (manifest == null) return result;
+        try {
             JSONArray files = manifest.optJSONArray("files");
             if (files == null) return result;
             for (int i = 0; i < files.length(); i++) {
@@ -154,7 +169,6 @@ public final class HvmcContentSync {
                 if (sha.matches("^[a-f0-9]{40}$")) result.put(path, sha);
             }
         } catch (Exception error) {
-            Log.w("HVMC", "Oud contentmanifest kon niet worden gelezen; bestanden worden opnieuw gecontroleerd.");
             result.clear();
         }
         return result;
