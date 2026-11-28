@@ -3,11 +3,10 @@ const CHANNELS = new Set(['launcher', 'modpack']);
 const VERSION_PATTERN = /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/;
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 const LAUNCHER_ASSETS = [
-  'HVMC-windows-x64.zip',
-  'HVMC-macos-x64.zip',
-  'HVMC-macos-arm64.zip',
-  'HVMC-linux-x64.tar.gz',
-  'HVMC-linux-arm64.tar.gz',
+  'HVMC-windows-x64.exe',
+  'HVMC-macos-intel.dmg',
+  'HVMC-macos-apple-silicon.dmg',
+  'HVMC-linux-x86_64.AppImage',
   'HVMC-SHA256SUMS.txt'
 ];
 
