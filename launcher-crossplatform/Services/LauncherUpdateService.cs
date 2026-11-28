@@ -68,8 +68,13 @@ public sealed class LauncherUpdateService
             return false;
         }
 
-        if (!Version.TryParse(approved.Version, out var remote) || remote <= current)
+        if (!Version.TryParse(approved.Version, out var remote) || remote == current)
             return false;
+
+        if (remote < current)
+            _log.Info($"Goedgekeurde downgrade geselecteerd: v{current} -> v{remote}.");
+        else
+            _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
         var tag = approved.SourceRef;
         var asset = GetAssetName();
