@@ -36,7 +36,8 @@ async function createFixture() {
   registerPcManagement(app, db, {
     requireAdmin: requireSuperAdmin,
     requirePcRead: authorize,
-    requirePcWrite
+    requirePcWrite,
+    reservedAdminUsername: 'test-root'
   });
   const server = await new Promise((resolve, reject) => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
@@ -268,6 +269,18 @@ test('super administrators can create organization admins without exposing passw
     const listing = await fetch(`${fixture.baseUrl}/v1/admin/organizations/${orgId}/admins`, { headers: adminHeaders('admin') });
     assert.equal(listing.status, 200);
     assert.equal((await listing.json()).admins.length, 1);
+
+    const reserved = await fetch(`${fixture.baseUrl}/v1/admin/organizations/${orgId}/admins`, {
+      method: 'POST',
+      headers: { ...adminHeaders('admin'), 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'test-root',
+        email: 'reserved@example.org',
+        password: 'a-long-test-password-456',
+        role: 'org_admin'
+      })
+    });
+    assert.equal(reserved.status, 409);
   } finally {
     await fixture.close();
   }
