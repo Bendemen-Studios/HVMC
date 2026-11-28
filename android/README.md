@@ -1,0 +1,64 @@
+# HVMC Android / Chromebook client
+
+## Current milestone: reproducible preview build
+
+The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
+
+The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
+
+The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. It changes only the Android application ID and displayed name to **HVMC Preview**. The preview still uses the upstream Amethyst icon and UI; full HVMC branding is a later milestone. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
+
+**This APK is a technical preview only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** It still contains the upstream launcher's normal account-management flow.
+
+## Why the preview is not production-ready
+
+The desktop HVMC client currently performs the following operations:
+
+- Register the device with `POST /v1/launcher/pc/register` using a one-time 10-character code.
+- Verify authorization with `GET /v1/launcher/pc/status`.
+- Send a device heartbeat to `POST /v1/launcher/pc/heartbeat`.
+- Acquire, heartbeat and release an account-pool lease through the `/v1/launcher/lease/*` endpoints.
+
+The Android client must implement the same protocol, but store the device token using Android Keystore-backed encrypted storage rather than a plaintext file. It must also bridge the leased Minecraft access token and account identity into the Amethyst authentication/session layer. Merely registering a device or acquiring a lease is not enough: the game must launch with the leased account, and the lease must be released safely on game exit or recover after a crash.
+
+The client must also consume the single centrally approved modpack revision from the HVMC release API. It must not expose per-organization modpack choices or track a mutable Git branch.
+
+## Minecraft runtime
+
+HVMC's current central pack targets Minecraft **26.2** with Fabric Loader **0.19.3**. Minecraft 26.2 requires Java 25. Amethyst has a Java runtime manager with Java 25 support; the preview APK does not bundle the Java 25 runtime. First-launch runtime setup and Chromebook graphics compatibility must be tested on actual devices.
+
+The preview workflow obtains the upstream multi-architecture Java 8 component required by the upstream build. This build-time component is not a substitute for the Java 25 runtime required by Minecraft 26.2.
+
+## Chromebook compatibility
+
+The Android package can only run on Chromebooks where Android apps are supported and permitted by the school's device policy. A device without the Android runtime cannot install this APK. ARM64 and x86_64 Chromebook testing remains mandatory; building an APK does not prove that every Chromebook GPU/renderer works.
+
+## Production release requirements
+
+- HVMC-branded icon, UI and package identity.
+- Device registration and authorization integrated.
+- Account-pool lease acquired and securely injected into the Amethyst account/session layer.
+- Heartbeat and guaranteed release/recovery behaviour.
+- Central approved modpack sync, pinned to the dashboard-approved commit SHA.
+- Launcher update enforcement using the dashboard-approved release channel.
+- Release APK signed with a dedicated Bendemen/HVMC release key stored in GitHub Actions secrets; never use the debug key for production.
+- LGPL compliance: retain upstream notices, provide the corresponding modified source and license, and provide required installation/relinking information.
+- Real Chromebook tests on ARM64 and x86_64, including keyboard/mouse, fullscreen, renderer, audio, suspend/resume and managed installation.
+
+## Build locally
+
+Prerequisites: JDK 21, Android SDK/NDK prerequisites for the pinned upstream project, Git with submodule support, Python 3, Gradle dependencies, and the upstream `jre8-pojav` build artifact extracted into:
+
+`$AMETHYST_DIR/app_pojavlauncher/src/main/assets/components/jre`
+
+Then run:
+
+```bash
+bash android/build-hvmc-preview.sh
+```
+
+The preview files are written to `artifacts/chromebook-preview/`.
+
+## Distribution to schools
+
+The preview APK is not published as a GitHub Release asset. After production integration and testing, the same production-signed APK can be uploaded as a private Android app through Google Admin Console / Managed Google Play. A debug-signed preview must not be used for production updates.

@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Builds a clearly labelled HVMC preview from a pinned Amethyst source revision.
+# This is not a production launcher: HVMC account-pool integration is not yet present.
+
+readonly UPSTREAM_URL="https://github.com/AngelAuraMC/Amethyst-Android.git"
+readonly UPSTREAM_COMMIT="9423d6054115767b56de7ed0b83ed18fc1eba3c2"
+readonly APP_ID="nl.bendemen.hvmc.preview"
+readonly APP_LABEL="HVMC Preview"
+
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+AMETHYST_DIR="${AMETHYST_DIR:-${RUNNER_TEMP:-/tmp}/hvmc-amethyst-android}"
+OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/artifacts/chromebook-preview}"
+
+fail() { printf '[HVMC Android] ERROR: %s\n' "$*" >&2; exit 1; }
+info() { printf '[HVMC Android] %s\n' "$*"; }
+
+if [[ ! -d "$AMETHYST_DIR/.git" ]]; then
+  rm -rf "$AMETHYST_DIR"
+  mkdir -p "$(dirname "$AMETHYST_DIR")"
+  git clone --no-checkout "$UPSTREAM_URL" "$AMETHYST_DIR"
+fi
+
+git -C "$AMETHYST_DIR" fetch --depth 1 origin "$UPSTREAM_COMMIT"
+git -C "$AMETHYST_DIR" checkout --detach "$UPSTREAM_COMMIT"
+git -C "$AMETHYST_DIR" submodule sync --recursive
+git -C "$AMETHYST_DIR" submodule update --init --recursive
+
+actual_commit="$(git -C "$AMETHYST_DIR" rev-parse HEAD)"
+[[ "$actual_commit" == "$UPSTREAM_COMMIT" ]] || fail "Unexpected Amethyst revision: $actual_commit"
+
+JRE_DIR="$AMETHYST_DIR/app_pojavlauncher/src/main/assets/components/jre"
+[[ -d "$JRE_DIR" ]] || fail "JRE component directory missing. Fetch the pinned Amethyst JRE build artifact first."
+find "$JRE_DIR" -type f -print -quit | grep -q . || fail "The upstream JRE component directory is empty."
+[[ -x "$AMETHYST_DIR/gradlew" ]] || chmod +x "$AMETHYST_DIR/gradlew"
+
+python3 - "$AMETHYST_DIR" "$APP_ID" "$APP_LABEL" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+app_id = sys.argv[2]
+label = sys.argv[3]
+
+gradle = root / "app_pojavlauncher/build.gradle"
+source = gradle.read_text(encoding="utf-8")
+old_package = "org.angelauramc.amethyst"
+if old_package not in source:
+    raise SystemExit("Pinned Amethyst build.gradle no longer contains the expected application ID.")
+source = source.replace(old_package, app_id)
+
+replacements = {
+    'resValue "string", "app_name", "Amethyst (Debug)"': f'resValue "string", "app_name", "{label} (Debug)"',
+    'resValue "string", "app_short_name", "Amethyst (Debug)"': f'resValue "string", "app_short_name", "{label} (Debug)"',
+    'resValue "string", "app_name", "Amethyst"': f'resValue "string", "app_name", "{label}"',
+    'resValue "string", "app_short_name", "Amethyst"': f'resValue "string", "app_short_name", "{label}"',
+}
+for old, new in replacements.items():
+    if old not in source:
+        raise SystemExit(f"Expected upstream branding entry not found: {old}")
+    source = source.replace(old, new)
+gradle.write_text(source, encoding="utf-8")
+
+strings = root / "app_pojavlauncher/src/main/res/values/strings.xml"
+xml = strings.read_text(encoding="utf-8")
+old = '<string name="app_name" translatable="false">Amethyst</string>'
+if old not in xml:
+    raise SystemExit("Expected upstream app_name resource not found.")
+strings.write_text(xml.replace(old, f'<string name="app_name" translatable="false">{label}</string>'), encoding="utf-8")
+
+if old_package in gradle.read_text(encoding="utf-8"):
+    raise SystemExit("Upstream application ID replacement was incomplete.")
+PY
+
+info "Generating Amethyst language resources..."
+(cd "$AMETHYST_DIR" && bash scripts/languagelist_updater.sh)
+
+info "Building the Android preview APK..."
+(cd "$AMETHYST_DIR" && ./gradlew --no-daemon :app_pojavlauncher:assembleDebug)
+
+APK="$AMETHYST_DIR/app_pojavlauncher/build/outputs/apk/debug/app_pojavlauncher-debug.apk"
+[[ -s "$APK" ]] || fail "Gradle completed but the expected debug APK was not created."
+
+rm -rf "$OUTPUT_DIR"
+mkdir -p "$OUTPUT_DIR"
+cp "$APK" "$OUTPUT_DIR/HVMC-Chromebook-Preview-debug.apk"
+cp "$AMETHYST_DIR/LICENSE" "$OUTPUT_DIR/AMETHYST-LICENSE-LGPL-3.0.txt"
+
+cat > "$OUTPUT_DIR/BUILD-PROVENANCE.txt" <<EOF
+HVMC Chromebook preview build
+Status: EXPERIMENTAL - NOT FOR SCHOOL/PRODUCTION DEPLOYMENT
+Upstream: $UPSTREAM_URL
+Upstream commit: $UPSTREAM_COMMIT
+Upstream license: GNU LGPL v3
+HVMC application ID: $APP_ID.debug
+Displayed app label: $APP_LABEL (Debug)
+Build type: Android debug build, signed with the upstream debug signing configuration
+Source modifications: application ID and display-name branding only
+Not implemented: HVMC device registration, account-pool lease injection, central modpack enforcement, approved in-app update enforcement
+Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
+EOF
+
+(cd "$OUTPUT_DIR" && sha256sum HVMC-Chromebook-Preview-debug.apk > SHA256SUMS.txt)
+info "Preview artifact created: $OUTPUT_DIR"
