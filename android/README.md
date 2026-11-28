@@ -4,7 +4,7 @@
 
 The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
 
-The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. It changes only the Android application ID and displayed name to **HVMC Preview**. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
+The workflow in `.github/workflows/quality.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. It changes only the Android application ID and displayed name to **HVMC Preview**. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
 
 **This APK is a technical preview only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** It still contains the upstream launcher's normal account-management flow.
 
