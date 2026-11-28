@@ -111,7 +111,7 @@ async function fetchGitHubCandidates(channel, query = '') {
   const commits = await response.json();
   const matches = commits.filter(c => !q || [c.sha, c.commit?.message, c.commit?.author?.date].some(v => String(v || '').toLowerCase().includes(q)));
   const items = [];
-  for (const commit of matches.slice(0, q ? 100 : 5)) {
+  for (const commit of matches.slice(0, q ? 25 : 5)) {
     try {
       const metadata = await getModpackMetadata(commit.sha);
       items.push({ channel, version: '', sourceRef: commit.sha, notes: String(commit.commit?.message || '').slice(0, 4000), publishedAt: commit.commit?.author?.date || null, url: commit.html_url, ...metadata });
@@ -188,6 +188,12 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     if (!CHANNELS.has(channel)) return res.status(400).json({ error: 'Ongeldig updatekanaal.' });
     try {
       const items = await fetchGitHubCandidates(channel, req.query.q);
+      if (channel === 'modpack') {
+        const latest = db.prepare("SELECT version FROM release_versions WHERE channel='modpack' ORDER BY created_at DESC,id DESC LIMIT 1").get();
+        const match = String(latest?.version || '').match(/^(\\d+)\\.(\\d+)$/);
+        const suggestedVersion = match ? match[1] + '.' + (Number(match[2]) + 1) : '1.0';
+        for (const item of items) item.suggestedVersion = suggestedVersion;
+      }
       res.set('Cache-Control', 'no-store');
       res.json({ items });
     } catch (error) {
