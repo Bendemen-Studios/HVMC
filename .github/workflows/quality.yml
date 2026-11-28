@@ -2,7 +2,7 @@ name: HVMC Quality Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/chromeos-production-foundation]
     paths:
       - 'launcher/**'
       - 'server/**'
