@@ -1,6 +1,12 @@
 name: Chromebook Android preview
 
-on:
+"on":
+  push:
+    branches: [feat/chromebook-amethyst-build-preview]
+    paths:
+      - "android/**"
+      - "docs/chromeos.md"
+      - ".github/workflows/chromebook-preview.yml"
   workflow_dispatch:
   pull_request:
     branches: [main]
