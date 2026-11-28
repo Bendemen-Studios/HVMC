@@ -19,7 +19,7 @@ export function validateReleaseInput(input) {
 
   if (!CHANNELS.has(channel)) throw new Error('Ongeldig updatekanaal.');
   if (!VERSION_PATTERN.test(version)) throw new Error('Gebruik een versienummer zoals 3.63.');
-  if (channel === 'launcher' && !/^\\d{1,3}\\.\\d{1,3}$/.test(version)) throw new Error('Launcherreleases gebruiken major.minor, bijvoorbeeld 3.63.');
+  if (channel === 'launcher' && !/^\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('Launcherreleases gebruiken major.minor, bijvoorbeeld 3.63.');
   if (channel === 'launcher' && sourceRef !== `v${version}`)
     throw new Error('De launcherbron moet overeenkomen met de GitHub-tag v' + version + '.');
   if (channel === 'modpack' && !SHA_PATTERN.test(sourceRef))
@@ -70,6 +70,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       created_by TEXT NOT NULL,
       created_at TEXT NOT NULL,
       published_at TEXT
+      UNIQUE(channel,version,source_ref)
     );
     CREATE INDEX IF NOT EXISTS idx_release_versions_channel ON release_versions(channel,status,created_at);
     CREATE TABLE IF NOT EXISTS release_channels (
