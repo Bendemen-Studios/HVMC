@@ -6,6 +6,7 @@ import nodemailer from 'nodemailer';
 import { fileURLToPath } from 'node:url';
 import { jwtVerify, createRemoteJWKSet } from 'jose';
 import { registerPcManagement } from './pc-management.js';
+import { recoverRecentLeasesAfterRestart } from './lease-recovery.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -170,21 +171,6 @@ const MAX_LOGIN_ATTEMPTS = 10;
 const LAUNCHER_WINDOW_MS = 60 * 1000;
 const MAX_LAUNCHER_ATTEMPTS = 30;
 
-function recoverRecentLeasesAfterRestart() {
-  // A VPS/service restart temporarily stops launcher heartbeats. A normal
-  // lease is intentionally short-lived, so without recovery an account could
-  // become "free" while Minecraft is still running. If the last heartbeat was
-  // recent, keep that lease reserved briefly so the launcher can reconnect.
-  const now = Date.now();
-  const cutoff = new Date(now - LEASE_RECOVERY_LOOKBACK_MS).toISOString();
-  const recoveryExpires = new Date(now + LEASE_RECOVERY_SECONDS * 1000).toISOString();
-
-  db.prepare(`UPDATE leases
-    SET expires_at = ?
-    WHERE heartbeat_at >= ?
-      AND expires_at <= ?`).run(recoveryExpires, cutoff, new Date(now).toISOString());
-}
-
 function cleanupExpired() {
   const now = new Date().toISOString();
   db.prepare('DELETE FROM leases WHERE expires_at <= ?').run(now);
@@ -202,7 +188,7 @@ function cleanupState() {
   cleanupExpired();
 }
 // Recover leases from clients that were active immediately before a VPS/service restart.
-recoverRecentLeasesAfterRestart();
+recoverRecentLeasesAfterRestart(db, { lookbackMs: LEASE_RECOVERY_LOOKBACK_MS, recoveryMs: LEASE_RECOVERY_SECONDS * 1000 });
 cleanupExpired();
 setInterval(cleanupState, 5_000).unref();
 
