@@ -33,6 +33,9 @@ jobs:
           - rid: linux-x64
             asset: HVMC-linux-x64.tar.gz
             kind: linux
+          - rid: linux-x64
+            asset: HVMC-chromeos-x64.tar.gz
+            kind: chromeos
           - rid: linux-arm64
             asset: HVMC-linux-arm64.tar.gz
             kind: linux
@@ -104,6 +107,21 @@ jobs:
           (cd artifacts/package && zip -qr "../${{ matrix.asset }}" HVMC.app)
           test -s "artifacts/${{ matrix.asset }}"
 
+      - name: Package ChromeOS Crostini
+        if: matrix.kind == 'chromeos'
+        shell: bash
+        run: |
+          test -f artifacts/publish/HVMC
+          mkdir -p artifacts/package
+          install -m 0755 artifacts/publish/HVMC artifacts/package/HVMC
+          install -m 0755 packaging/chromeos/install.sh artifacts/package/install.sh
+          install -m 0644 packaging/chromeos/hvmc.desktop artifacts/package/hvmc.desktop
+          install -m 0644 packaging/chromeos/hvmc.svg artifacts/package/hvmc.svg
+          bash -n artifacts/package/install.sh
+          tar -C artifacts/package -czf "artifacts/${{ matrix.asset }}" HVMC install.sh hvmc.desktop hvmc.svg
+          tar -tzf "artifacts/${{ matrix.asset }}" | grep -qx 'install.sh'
+          test -s "artifacts/${{ matrix.asset }}"
+
       - name: Package Linux
         if: matrix.kind == 'linux'
         shell: bash
@@ -159,6 +177,7 @@ jobs:
             HVMC-macos-x64.zip
             HVMC-macos-arm64.zip
             HVMC-linux-x64.tar.gz
+            HVMC-chromeos-x64.tar.gz
             HVMC-linux-arm64.tar.gz
             HVMC-SHA256SUMS.txt
         env:
