@@ -218,6 +218,8 @@ try {
         Log "Geen contentwijzigingen gevonden. Snelle sync: bestaande HVMC-content wordt hergebruikt."
         SaveJson ([pscustomobject]@{
             installedVersion=$remoteVersion
+            minecraftVersion=$McVersion
+            fabricProfile=$FabricProfile
             remoteTreeSha=$remoteTreeSha
             lastIntegrityCheck=[string]$state.lastIntegrityCheck
             updated=(Get-Date).ToUniversalTime().ToString('o')
@@ -254,7 +256,7 @@ try {
     foreach($oldPath in @($oldEntries.Keys)){if(-not $newManifest.ContainsKey($oldPath)){$obsolete=Join-Path $MinecraftDir (Safe $oldPath);if(Test-Path -LiteralPath $obsolete){Remove-Item -LiteralPath $obsolete -Force}}}
     $manifestFiles=foreach($key in ($newManifest.Keys|Sort-Object)){[pscustomobject]@{path=$key;sha=$newManifest[$key]}}
     SaveJson ([pscustomobject]@{version=$remoteVersion;files=@($manifestFiles);updated=(Get-Date).ToUniversalTime().ToString('o')}) $ManifestPath
-    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;remoteTreeSha=$remoteTreeSha;lastIntegrityCheck=(Get-Date).ToUniversalTime().ToString('o');updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
+    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;minecraftVersion=$McVersion;fabricProfile=$FabricProfile;remoteTreeSha=$remoteTreeSha;lastIntegrityCheck=(Get-Date).ToUniversalTime().ToString('o');updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
 
     if(-not(Test-Path -LiteralPath $fabricJson)){
         throw "Gebundelde Fabric-installatie ontbreekt: content/versions/$FabricProfile/$FabricProfile.json"
