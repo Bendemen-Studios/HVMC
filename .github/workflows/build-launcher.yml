@@ -24,6 +24,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: hvmc-launcher-build-${{ github.ref }}
@@ -261,3 +262,16 @@ jobs:
             artifacts/HVMC/HVMC-Setup.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start cross-platform release asset build
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          gh workflow run cross-platform-release.yml --ref main -f release_tag=$tag
+          if ($LASTEXITCODE -ne 0) {
+            throw "Cross-platform release asset build could not be started for $tag."
+          }
