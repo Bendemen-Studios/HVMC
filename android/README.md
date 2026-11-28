@@ -33,6 +33,10 @@ The preview workflow obtains the upstream multi-architecture Java 8 component re
 
 The Android package can only run on Chromebooks where Android apps are supported and permitted by the school's device policy. A device without the Android runtime cannot install this APK. ARM64 and x86_64 Chromebook testing remains mandatory; building an APK does not prove that every Chromebook GPU/renderer works.
 
+## Production implementation contract
+
+The detailed production architecture, exact account-pool API contract, Android token-storage requirements, Amethyst session-injection requirement, lifecycle rules and release gates are maintained in [PRODUCTION-IMPLEMENTATION.md](PRODUCTION-IMPLEMENTATION.md). This is the implementation contract; the preview remains non-production until every gate has test evidence.
+
 ## Production release requirements
 
 - HVMC-branded icon, UI and package identity.
