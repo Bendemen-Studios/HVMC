@@ -1,0 +1,82 @@
+name: HVMC Quality Checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'launcher/**'
+      - 'server/**'
+      - 'HVMCUpdater.ps1'
+      - '.github/workflows/quality.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'launcher/**'
+      - 'server/**'
+      - 'HVMCUpdater.ps1'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hvmc-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-syntax:
+    name: Server JavaScript syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check server JavaScript
+        run: |
+          node --check server/server.js
+          node --check server/pc-management.js
+
+  launcher-build:
+    name: Windows launcher build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Prepare launcher icon
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath 'launcher/hvmc.ico')) {
+            [IO.File]::WriteAllBytes(
+              'launcher/hvmc.ico',
+              [Convert]::FromBase64String([IO.File]::ReadAllText('launcher/hvmc.ico.b64'))
+            )
+          }
+      - name: Restore
+        run: dotnet restore launcher/HVMCLauncher.csproj
+      - name: Build
+        run: dotnet build launcher/HVMCLauncher.csproj --configuration Release --no-restore
+
+  updater-syntax:
+    name: PowerShell updater syntax
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse updater
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'HVMCUpdater.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            throw 'HVMCUpdater.ps1 contains PowerShell syntax errors.'
+          }
+          Write-Host 'HVMCUpdater.ps1 syntax is valid.'
