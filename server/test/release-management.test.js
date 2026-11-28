@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReleaseInput, inferMinecraftVersionFromModList } from '../release-management.js';
+import { validateReleaseInput, inferMinecraftVersionFromModList, suggestNextModpackVersion } from '../release-management.js';
 
 test('accepts a launcher release whose tag matches its version', () => {
   assert.deepEqual(
@@ -44,4 +44,12 @@ test('rejects mod lists with missing or conflicting Minecraft versions', () => {
     { path: 'content/mods/mod-mc26.2.jar' },
     { path: 'content/mods/mod-mc26.3.jar' }
   ]), /meerdere Minecraft-versies/);
+});
+
+test('suggests the next modpack minor version', () => {
+  assert.equal(suggestNextModpackVersion('1.4'), '1.5');
+  assert.equal(suggestNextModpackVersion('1.9'), '1.10');
+  assert.equal(suggestNextModpackVersion('12.99'), '12.100');
+  assert.equal(suggestNextModpackVersion('invalid'), '1.0');
+  assert.equal(suggestNextModpackVersion('1.2.3'), '1.0');
 });
