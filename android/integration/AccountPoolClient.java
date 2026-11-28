@@ -31,6 +31,13 @@ import javax.crypto.spec.GCMParameterSpec;
  * kept only in the returned in-memory Lease object; do not serialize it.
  */
 public final class AccountPoolClient {
+    public static final class ApiException extends IllegalStateException {
+        public final int statusCode;
+        ApiException(int statusCode, String message) {
+            super(message);
+            this.statusCode = statusCode;
+        }
+    }
     private static final String API = "https://accounts.hvmc.nl";
     private static final String PREFS = "hvmc_device";
     private static final String CLIENT_ID = "client_id";
@@ -71,8 +78,14 @@ public final class AccountPoolClient {
     }
 
     public boolean isAuthorized() throws Exception {
-        JSONObject result = request("GET", "/v1/launcher/pc/status?clientId=" + getClientId(), null, true);
-        return result.optBoolean("authorized", false);
+        try {
+            JSONObject result = request("GET", "/v1/launcher/pc/status?clientId=" + getClientId(), null, true);
+            return result.optBoolean("authorized", true);
+        } catch (ApiException error) {
+            if (error.statusCode == 401 || error.statusCode == 404) return false;
+            if (error.statusCode == 403) throw new SecurityException("Dit Chromebook is door een HVMC-beheerder geblokkeerd.", error);
+            throw error;
+        }
     }
 
     public void authorize(String code, String deviceName) throws Exception {
@@ -155,7 +168,7 @@ public final class AccountPoolClient {
                 if (status == 403 && json.optBoolean("blocked", false)) {
                     throw new SecurityException("Dit Chromebook is door een HVMC-beheerder geblokkeerd.");
                 }
-                throw new IllegalStateException(json.optString("error", "HVMC-accountserver fout (HTTP " + status + ")."));
+                throw new ApiException(status, json.optString("error", "HVMC-accountserver fout (HTTP " + status + ")."));
             }
             return json;
         } finally {
