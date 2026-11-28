@@ -59,7 +59,7 @@ export function registerPasswordReset(app, db, {
     );
   `);
 
-  const allowedMasterEmails = new Set((allowedAdminEmails || []).map(normalizeEmail));
+  const allowedMasterEmails = new Set([...(allowedAdminEmails || []).map(normalizeEmail), normalizeEmail(adminEmail)].filter(Boolean));
   const baseUrl = () => String(publicBaseUrl || `${process.env.PUBLIC_BASE_URL || ''}`).replace(/\/$/, '');
   const masterEmail = normalizeEmail(adminEmail);
   const genericMessage = 'Als het account bestaat en een e-mailadres heeft, ontvang je een wachtwoord-resetmail. Controleer ook je spammap.';
@@ -125,6 +125,7 @@ export function registerPasswordReset(app, db, {
     if (account) {
       try {
         const result = await issueReset(req, account);
+        if (result.throttled) return res.json({ ok: true, message: genericMessage });
         if (result.throttled) return res.status(429).json({ error: 'Er is recent al een resetmail aangevraagd. Wacht even en probeer opnieuw.' });
       } catch (error) {
         console.error('HVMC password reset email failed:', error?.message || error);
@@ -177,7 +178,8 @@ export function registerPasswordReset(app, db, {
     const account = findAccount(username);
     if (!account) return res.status(400).json({ error: 'Voor dit account is geen geldig reset-e-mailadres ingesteld. Neem contact op met HVMC-beheer.' });
     try {
-      await issueReset(req, account);
+      const result = await issueReset(req, account);
+      if (result.throttled) return res.status(429).json({ error: 'Er is recent al een resetmail aangevraagd. Wacht even en probeer opnieuw.' });
       return res.json({ ok: true, message: `Er is een wachtwoord-resetmail verstuurd naar ${account.email}. Gebruik de link in die e-mail om een nieuw wachtwoord te kiezen.` });
     } catch (error) {
       console.error('HVMC profile password reset email failed:', error?.message || error);
