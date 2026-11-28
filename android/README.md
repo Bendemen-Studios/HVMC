@@ -2,7 +2,7 @@
 
 ## Current milestone: experimental HVMC integration build
 
-The Android build workflow is configured to run on this integration branch and on pull requests targeting `main`.
+The Android build workflow is configured to run on this integration branch and on pull requests targeting `main`. CI validation is in progress; the APK remains preview-only until the production release gates have evidence.
 
 The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
 
