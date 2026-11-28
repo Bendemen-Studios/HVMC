@@ -825,7 +825,7 @@ app.post('/v1/lease/release', async (req, res) => {
   } catch (err) { res.status(err.status || 500).json({ error: err.message || 'internal error' }); }
 });
 
-app.listen(PORT, '127.0.0.1', () => console.log(`HVMC account-pool listening on 127.0.0.1:${PORT}`)););
+app.listen(PORT, '127.0.0.1', () => console.log(`HVMC account-pool listening on 127.0.0.1:${PORT}`));
   if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
   const [, nText, rText, pText, saltB64, hashB64] = parts;
   const N = Number(nText), r = Number(rText), p = Number(pText);
