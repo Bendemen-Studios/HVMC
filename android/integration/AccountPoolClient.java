@@ -1,4 +1,4 @@
-package nl.bendemen.hvmc;
+package net.kdt.pojavlaunch;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -62,7 +62,7 @@ public final class AccountPoolClient {
         }
     }
 
-    public String getClientId() {
+    public boolean hasDeviceToken() {\n        return prefs.getString(DEVICE_TOKEN, null) != null;\n    }\n\n    public String getClientId() {
         return prefs.getString(CLIENT_ID, "");
     }
 
