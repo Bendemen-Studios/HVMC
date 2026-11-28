@@ -141,8 +141,8 @@ Upstream license: GNU LGPL v3
 HVMC application ID: $APP_ID.debug
 Displayed app label: $APP_LABEL (Debug)
 Build type: Android debug build, signed with the upstream debug signing configuration
-Source modifications: HVMC branding, Android Keystore account-pool client, one-time device authorization, lease-bound Minecraft session injection and heartbeat/release wrapper
-Not implemented: central approved modpack sync, approved in-app update enforcement, production signing and Chromebook device validation
+Source modifications: HVMC launcher icon/name, Android Keystore account-pool client, one-time device authorization, Java runtime preflight, approved modpack sync with Git blob verification, lease-bound Minecraft session injection and heartbeat/release wrapper
+Not implemented: approved in-app update enforcement, production signing, full HVMC-native launcher UI and Chromebook device validation
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 
