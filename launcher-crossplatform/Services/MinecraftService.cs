@@ -8,7 +8,6 @@ namespace HVMCLauncher.CrossPlatform.Services;
 
 public sealed class MinecraftService
 {
-    private const string MinecraftVersion = "26.2";
     private const int MaximumRamMb = 4096;
     private readonly HttpClient _http;
     private readonly LauncherLogger _log;
@@ -22,6 +21,7 @@ public sealed class MinecraftService
     public async Task<Process> PrepareAndBuildAsync(
         LeaseResponse lease,
         string fabricProfile,
+        string minecraftVersion,
         int width,
         int height,
         CancellationToken ct = default)
@@ -39,7 +39,7 @@ public sealed class MinecraftService
             {
                 WriteDownloadLog($"=== Minecraft installatiepoging {attempt}/3 ===");
                 _log.Info($"Minecraft {MinecraftVersion} installatiepoging {attempt}/3.");
-                await launcher.InstallAsync(MinecraftVersion, ct);
+                await launcher.InstallAsync(minecraftVersion, ct);
                 WriteDownloadLog($"InstallAsync poging {attempt}/3 succesvol afgerond.");
                 last = null;
                 break;
