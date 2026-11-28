@@ -30,6 +30,9 @@ public final class HvmcLaunchSession {
                               int javaRequirement) throws Throwable {
         if (account == null) throw new IllegalStateException("Geen Minecraft-accountobject beschikbaar.");
 
+        // Sync the centrally approved modpack before reserving an account slot.
+        HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
+
         AccountPoolClient pool = new AccountPoolClient(activity);
         if (!pool.hasDeviceToken()) {
             String code = requestAuthorizationCode(activity);
