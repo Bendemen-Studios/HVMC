@@ -211,6 +211,7 @@ public partial class MainWindow : Window
                 _minecraftProcess = await _minecraft.PrepareAndBuildAsync(
                     lease,
                     _content.FabricProfile,
+                    _content.MinecraftVersion,
                     width,
                     height);
 
