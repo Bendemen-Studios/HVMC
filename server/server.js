@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { jwtVerify, createRemoteJWKSet } from 'jose';
 import { registerPcManagement } from './pc-management.js';
 import { recoverRecentLeasesAfterRestart } from './lease-recovery.js';
+import { accountOrganizationPredicate } from './account-scope.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -322,6 +323,10 @@ function emailRateKey(req, email) {
 }
 
 registerPcManagement(app, db, { requireAdmin, requirePcRead, requirePcWrite, reservedAdminUsername: ADMIN_USERNAME });
+
+// Organization records are created by PC management before this tenant-scoped migration.
+try { db.exec('ALTER TABLE accounts ADD COLUMN organization_id INTEGER REFERENCES organizations(id) ON DELETE RESTRICT'); } catch {}
+db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_organization ON accounts(organization_id)');
 
 async function readJsonResponse(response, context) {
   const raw = await response.text();
@@ -646,21 +651,23 @@ app.post('/v1/admin/accounts/:id/link/poll', async (req, res) => {
 app.get('/v1/status', (req, res) => {
   if (!requireAdmin(req, res)) return;
   cleanupExpired();
-  const rows = db.prepare(`SELECT accounts.id,accounts.slot,accounts.label,accounts.enabled,accounts.microsoft_oid,accounts.microsoft_username,
+  const rows = db.prepare(`SELECT accounts.id,accounts.slot,accounts.label,accounts.enabled,accounts.microsoft_oid,accounts.microsoft_username,accounts.organization_id,organizations.name AS organization_name,
     CASE WHEN leases.id IS NULL THEN 0 ELSE 1 END AS busy,leases.client_id,leases.expires_at
-    FROM accounts LEFT JOIN leases ON leases.account_id = accounts.id ORDER BY accounts.id`).all();
+    FROM accounts LEFT JOIN organizations ON organizations.id=accounts.organization_id LEFT JOIN leases ON leases.account_id = accounts.id ORDER BY accounts.id`).all();
   res.json({ accounts: rows });
 });
 app.post('/v1/admin/accounts', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const label = String(req.body?.label || '').trim().slice(0, 100);
   const requestedSlot = String(req.body?.slot || '').trim().slice(0, 100);
+  const organizationId = req.body?.organizationId == null || req.body?.organizationId === '' ? null : Number(req.body.organizationId);
   if (!label) return res.status(400).json({ error: 'Accountnaam is verplicht.' });
+  if (organizationId !== null && (!Number.isSafeInteger(organizationId) || organizationId <= 0 || !db.prepare('SELECT 1 FROM organizations WHERE id=?').get(organizationId))) return res.status(400).json({ error: 'Organisatie bestaat niet.' });
   const nextNumber = Number(db.prepare('SELECT COALESCE(MAX(id),0)+1 AS n FROM accounts').get().n);
   const slot = requestedSlot || `account-${String(nextNumber).padStart(2, '0')}`;
   try {
-    const info = db.prepare('INSERT INTO accounts (slot,label,enabled,created_at) VALUES (?,?,1,?)').run(slot, label, new Date().toISOString());
-    res.json({ ok: true, id: Number(info.lastInsertRowid), slot, label });
+    const info = db.prepare('INSERT INTO accounts (slot,label,enabled,created_at,organization_id) VALUES (?,?,1,?,?)').run(slot, label, new Date().toISOString(), organizationId);
+    res.json({ ok: true, id: Number(info.lastInsertRowid), slot, label, organizationId });
   } catch (err) { res.status(409).json({ error: `Account kon niet worden toegevoegd: ${err.message}` }); }
 });
 app.patch('/v1/admin/accounts/:id', (req, res) => {
@@ -670,8 +677,11 @@ app.patch('/v1/admin/accounts/:id', (req, res) => {
   if (!account) return res.status(404).json({ error: 'Account niet gevonden.' });
   const label = req.body?.label === undefined ? account.label : String(req.body.label).trim().slice(0, 100);
   const enabled = req.body?.enabled === undefined ? account.enabled : (req.body.enabled ? 1 : 0);
+  const organizationId = req.body?.organizationId === undefined ? (account.organization_id ?? null) : (req.body.organizationId == null || req.body.organizationId === '' ? null : Number(req.body.organizationId));
   if (!label) return res.status(400).json({ error: 'Accountnaam kan niet leeg zijn.' });
-  db.prepare('UPDATE accounts SET label = ?, enabled = ? WHERE id = ?').run(label, enabled, id);
+  if (organizationId !== null && (!Number.isSafeInteger(organizationId) || organizationId <= 0 || !db.prepare('SELECT 1 FROM organizations WHERE id=?').get(organizationId))) return res.status(400).json({ error: 'Organisatie bestaat niet.' });
+  if (organizationId !== (account.organization_id ?? null) && db.prepare('SELECT 1 FROM leases WHERE account_id=?').get(id)) return res.status(409).json({ error: 'Geef het account eerst vrij voordat je het aan een andere organisatie toewijst.' });
+  db.prepare('UPDATE accounts SET label = ?, enabled = ?, organization_id = ? WHERE id = ?').run(label, enabled, organizationId, id);
   res.json({ ok: true });
 });
 app.delete('/v1/admin/accounts/:id', (req, res) => {
@@ -706,12 +716,14 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
     let lease;
     try {
       lease = db.transaction(() => {
+        const scope = accountOrganizationPredicate(req.hvmcPc?.organization_id ?? null);
         const accounts = db.prepare(`SELECT accounts.* FROM accounts
-          WHERE accounts.enabled = 1
+          WHERE ${scope.sql}
+            AND accounts.enabled = 1
             AND accounts.microsoft_oid IS NOT NULL
             AND accounts.microsoft_refresh_token_enc IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM leases WHERE leases.account_id = accounts.id)
-          ORDER BY accounts.id`).all();
+          ORDER BY accounts.id`).all(...scope.params);
         const account = accounts.find(item => !skippedAccountIds.has(item.id));
         if (!account) return null;
 
@@ -810,7 +822,7 @@ app.post('/v1/lease/acquire', async (req, res) => {
     const identity = await verifyMicrosoftIdToken(req);
     const clientId = String(req.body?.clientId || '').slice(0, 200);
     if (!clientId) return res.status(400).json({ error: 'clientId is required' });
-    const account = db.prepare('SELECT * FROM accounts WHERE microsoft_oid = ? AND enabled = 1').get(identity.oid);
+    const account = db.prepare('SELECT * FROM accounts WHERE microsoft_oid = ? AND enabled = 1 AND organization_id IS NULL').get(identity.oid);
     if (!account) return res.status(403).json({ error: 'Microsoft-account is niet gekoppeld aan een HVMC-pool-account.' });
     const active = db.prepare('SELECT * FROM leases WHERE account_id = ?').get(account.id);
     if (active) return res.status(409).json({ error: 'Account is al in gebruik.', accountName: account.label });
