@@ -28,7 +28,9 @@ public final class HvmcLaunchSession {
     public static void launch(Activity activity, MinecraftAccount account,
                               MinecraftProfile profile, String versionId,
                               int javaRequirement) throws Throwable {
-        if (account == null) throw new IllegalStateException("Geen Minecraft-accountobject beschikbaar.");
+        // The HVMC lease is the only production identity. A local placeholder
+        // is sufficient because the leased fields are injected immediately below.
+        if (account == null) account = new MinecraftAccount();
 
         // Sync the centrally approved modpack before reserving an account slot.
         HvmcContentSync.sync(new java.io.File(Tools.DIR_GAME_NEW));
