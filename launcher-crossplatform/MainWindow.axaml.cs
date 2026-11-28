@@ -27,6 +27,7 @@ public partial class MainWindow : Window
         HvmcPaths.Ensure();
 
         _accounts = new AccountPoolClient(_http, _log);
+        _accounts.DeviceBlocked += () => Dispatcher.UIThread.Post(async () => await BlockDeviceAsync());
         _content = new ContentSyncService(_http, _log);
         _minecraft = new MinecraftService(_http, _log);
         _updates = new LauncherUpdateService(_http, _log);
