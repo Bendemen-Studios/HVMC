@@ -129,6 +129,9 @@ jobs:
             exit 1
           fi
           tar -C artifacts/linux-x64 -czf artifacts/HVMC-linux-x64.tar.gz HVMC
+          bash -n packaging/chromeos/install.sh
+          test -s packaging/chromeos/hvmc.desktop
+          test -s packaging/chromeos/hvmc.svg
       - uses: actions/upload-artifact@v4
         with:
           name: HVMC-linux-x64
