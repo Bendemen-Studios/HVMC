@@ -1,0 +1,21 @@
+name: HVMC CI Smoke Test
+
+"on":
+  push:
+    branches:
+      - feature/versioned-modpack-channels
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Verify GitHub Actions runner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print runner status
+        run: |
+          echo "GitHub Actions runner started successfully."
+          echo "Event: ${{ github.event_name }}"
+          echo "Commit: ${{ github.sha }}"
