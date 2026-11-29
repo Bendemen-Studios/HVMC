@@ -1,5 +1,10 @@
 name: Update HVMC 26.3 mods from Modrinth
 on:
+  push:
+    branches:
+      - feature/versioned-modpack-channels
+    paths:
+      - scripts/update-hvmc-26.3-mods.py
   workflow_dispatch:
     inputs:
       confirm_update:
@@ -11,7 +16,7 @@ permissions:
   contents: write
 jobs:
   update:
-    if: inputs.confirm_update == true
+    if: (github.event_name == 'workflow_dispatch' && inputs.confirm_update == true) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[update-mods]'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
