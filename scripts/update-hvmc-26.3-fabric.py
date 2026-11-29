@@ -30,10 +30,10 @@ def download(url, destination):
 
 def main():
     versions = get_json(API)
-    stable = [item for item in versions if item.get("stable") is True]
+    stable = [item for item in versions if item.get("loader", {}).get("stable") is True]
     if not stable:
         raise RuntimeError("Fabric Meta has no stable loader for Minecraft 26.3")
-    loader = stable[0]["version"]
+    loader = stable[0]["loader"]["version"]
     profile = get_json(f"{API}/{loader}/profile/json")
     if profile.get("inheritsFrom") != "26.3":
         raise RuntimeError("Fabric profile does not inherit Minecraft 26.3")
