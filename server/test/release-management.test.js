@@ -59,7 +59,7 @@ test('requires an explicit versioned folder for modpack releases', () => {
   const sourceRef = 'b'.repeat(40);
   assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.3' }).contentFolder, '26.3');
   assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef }), /GitHub-contentmap/);
-  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.4' }), /GitHub-contentmap/);
+  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.4' }).contentFolder, '26.4');
 });
 
 test('infers only the requested channel from a commit containing multiple modpacks', () => {
