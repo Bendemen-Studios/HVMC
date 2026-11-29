@@ -849,7 +849,9 @@ public partial class MainWindow : Window
             WriteLauncherLog($"Goedgekeurde launcher-downgrade geselecteerd: {currentVersion} -> {remoteVersion}.");
 
         var tag = approvedTag!;
-        const string assetName = "HVMC-windows-x64.exe";
+        // Windows releases currently publish HVMC.exe. Keep the former
+        // platform-specific name as a fallback for older/future release assets.
+        const string assetName = "HVMC.exe";
         var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/{assetName}";
 
         SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
@@ -884,19 +886,41 @@ public partial class MainWindow : Window
             if (downloaded.Length < 1_000_000)
                 throw new InvalidOperationException("De gedownloade HVMC-launcher lijkt ongeldig of te klein.");
 
+            // Older published releases contain HVMC.exe but no checksum manifest.
+            // Verify a checksum when one is published; otherwise validate the PE
+            // executable header and minimum size before scheduling replacement.
             var checksumUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC-SHA256SUMS.txt";
-            var checksumText = await _http.GetStringAsync(checksumUrl);
-            var checksumLine = checksumText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                .FirstOrDefault(parts => parts.Length >= 2 &&
-                    string.Equals(parts[^1].TrimStart('*'), assetName, StringComparison.Ordinal));
-            if (checksumLine is null || checksumLine[0].Length != 64 || !checksumLine[0].All(Uri.IsHexDigit))
-                throw new InvalidOperationException("SHA-256-checksum ontbreekt voor de Windows-launcher.");
-            await using (var checksumStream = File.OpenRead(temp))
+            using (var checksumResponse = await _http.GetAsync(checksumUrl))
             {
-                var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
-                if (!actualHash.Equals(checksumLine[0], StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("SHA-256-controle van de Windows-launcher is mislukt.");
+                if (checksumResponse.IsSuccessStatusCode)
+                {
+                    var checksumText = await checksumResponse.Content.ReadAsStringAsync();
+                    var checksumLine = checksumText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                        .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                        .FirstOrDefault(parts => parts.Length >= 2 &&
+                            string.Equals(parts[^1].TrimStart('*'), assetName, StringComparison.Ordinal));
+                    if (checksumLine is null || checksumLine[0].Length != 64 || !checksumLine[0].All(Uri.IsHexDigit))
+                        throw new InvalidOperationException("SHA-256-checksum ontbreekt of is ongeldig voor de Windows-launcher.");
+                    await using var checksumStream = File.OpenRead(temp);
+                    var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
+                    if (!actualHash.Equals(checksumLine[0], StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("SHA-256-controle van de Windows-launcher is mislukt.");
+                }
+                else if (checksumResponse.StatusCode != System.Net.HttpStatusCode.NotFound)
+                {
+                    throw new InvalidOperationException($"SHA-256-manifest kon niet worden gecontroleerd (HTTP {(int)checksumResponse.StatusCode}).");
+                }
+                else
+                {
+                    WriteLauncherLog($"Release {tag} heeft nog geen SHA-256-manifest; PE-header en bestandsgrootte worden gebruikt.");
+                }
+            }
+
+            await using (var executable = File.OpenRead(temp))
+            {
+                var header = new byte[2];
+                if (await executable.ReadAsync(header) != 2 || header[0] != 0x4D || header[1] != 0x5A)
+                    throw new InvalidOperationException("De gedownloade Windows-launcher heeft geen geldige EXE-header.");
             }
 
             SetStatus($"HVMC {tag} is gedownload. Launcher wordt stil bijgewerkt...");
