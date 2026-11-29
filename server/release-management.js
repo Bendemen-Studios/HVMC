@@ -2,6 +2,7 @@ const REPO = 'Bendemen-Studios/HVMC';
 const CHANNELS = new Set(['launcher', 'modpack']);
 const VERSION_PATTERN = /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/;
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
+const CONTENT_FOLDER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const LAUNCHER_ASSETS = [
   'HVMC-windows-x64.exe',
   'HVMC-macos-intel.dmg',
@@ -60,14 +61,14 @@ export function validateReleaseInput(input) {
   if (channel === 'launcher' && !/^\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('Launcherreleases gebruiken major.minor, bijvoorbeeld 3.63.');
   if (channel === 'launcher' && sourceRef !== 'v' + version) throw new Error('De launcherbron moet overeenkomen met de GitHub-tag v' + version + '.');
   if (channel === 'modpack' && !SHA_PATTERN.test(sourceRef)) throw new Error('De modpackbron moet een volledige Git-commit-SHA van 40 tekens zijn.');
-  if (channel === 'modpack' && !['26.2', '26.3', 'experimental'].includes(contentFolder)) throw new Error('Kies contentkanaal 26.2, 26.3 of experimental.');
+  if (channel === 'modpack' && !CONTENT_FOLDER_PATTERN.test(contentFolder)) throw new Error('Kies een geldige GitHub-contentmap.');
   return { channel, version, sourceRef, notes, ...(contentFolder ? { contentFolder } : {}) };
 }
 export function inferMinecraftVersionFromModList(files, requestedFolder) {
   const mods = files.filter(file => {
     const p = String(file.path || '').split('/');
     return p.length === 4 && p[0] === 'content' &&
-      ['26.2','26.3','experimental'].includes(p[1]) &&
+      CONTENT_FOLDER_PATTERN.test(p[1]) &&
       (!requestedFolder || p[1] === requestedFolder) && p[2] === 'mods' && p[3].toLowerCase().endsWith('.jar');
   });
   const folders = [...new Set(mods.map(file => file.path.split('/')[1]))];
@@ -132,30 +133,36 @@ async function fetchGitHubCandidates(channel, query = '', filters = {}) {
       .slice(0, (q || cutoff || dateFrom) ? 100 : 5)
       .map(r => ({ channel, version: r.tag_name.slice(1), sourceRef: r.tag_name, notes: String(r.body || '').slice(0, 4000), publishedAt: r.published_at, url: r.html_url }));
   }
-  const response = await fetch('https://api.github.com/repos/' + REPO + '/commits?path=content-index.json&per_page=100', {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HVMC-Release-Manager' }, signal: AbortSignal.timeout(12000)
+  // Select folders on main; pin the resolved branch SHA internally for reproducible client sync.
+  const headResponse = await fetch('https://api.github.com/repos/' + REPO + '/commits/main', {
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HVMC-Release-Manager' },
+    signal: AbortSignal.timeout(12000)
   });
-  if (!response.ok) throw new Error('GitHub modpackgeschiedenis kon niet worden opgehaald.');
-  const commits = await response.json();
-  const matches = commits.filter(c => (!q || [c.sha, c.commit?.message, c.commit?.author?.date].some(v => String(v || '').toLowerCase().includes(q))) &&
-    ((!cutoff && !dateFrom) || matchesDate(c.commit?.author?.date)));
+  if (!headResponse.ok) throw new Error('De GitHub-hoofdbranch kon niet worden opgehaald.');
+  const head = await headResponse.json();
+  if (!head || !SHA_PATTERN.test(String(head.sha || ''))) throw new Error('GitHub gaf geen geldige versie van de hoofdbranch terug.');
+  const indexResponse = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + head.sha + '/content-index.json', {
+    signal: AbortSignal.timeout(12000)
+  });
+  if (!indexResponse.ok) throw new Error('content-index.json ontbreekt op de GitHub-hoofdbranch.');
+  const index = await indexResponse.json();
+  if (!index || typeof index.treeSha !== 'string' || !SHA_PATTERN.test(index.treeSha) || !Array.isArray(index.files))
+    throw new Error('De GitHub-content-index is ongeldig.');
+  const folders = [...new Set(index.files.map(file => {
+    const parts = String(file.path || '').split('/');
+    return parts.length >= 4 && parts[0] === 'content' && CONTENT_FOLDER_PATTERN.test(parts[1]) && parts[2] === 'mods' && parts[3].toLowerCase().endsWith('.jar') ? parts[1] : null;
+  }).filter(Boolean))].sort((a,b) => a.localeCompare(b, 'en', { numeric: true }));
   const items = [];
-  for (const commit of matches.slice(0, (q || cutoff || dateFrom) ? 25 : 5)) {
+  for (const folder of folders) {
     try {
-      const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + commit.sha + '/content-index.json', { signal: AbortSignal.timeout(12000) });
-      if (!response.ok) continue;
-      const index = await response.json();
-      const folders = [...new Set((index.files || []).map(file => {
-        const p = String(file.path || '').split('/');
-        return p.length >= 4 && p[0] === 'content' && ['26.2','26.3','experimental'].includes(p[1]) && p[2] === 'mods' ? p[1] : null;
-      }).filter(Boolean))];
-      for (const folder of folders) {
-        try {
-          const metadata = await getModpackMetadata(commit.sha, folder);
-          items.push({ channel, version: '', sourceRef: commit.sha, contentFolder: folder, notes: String(commit.commit?.message || '').slice(0, 4000), publishedAt: commit.commit?.author?.date || null, url: commit.html_url, ...metadata });
-        } catch { /* Ignore incomplete channel folders. */ }
-      }
-    } catch { /* Ignore commits with invalid content indexes. */ }
+      const metadata = await getModpackMetadata(head.sha, folder);
+      const notes = 'GitHub-map content/' + folder + ' op main';
+      if (q && ![folder, metadata.minecraftVersion, notes].some(value => String(value || '').toLowerCase().includes(q))) continue;
+      if ((cutoff || dateFrom) && !matchesDate(head.commit?.author?.date || new Date().toISOString())) continue;
+      items.push({ channel, version: '', sourceRef: head.sha, contentFolder: folder, notes,
+        publishedAt: head.commit?.author?.date || new Date().toISOString(),
+        url: 'https://github.com/' + REPO + '/tree/main/content/' + encodeURIComponent(folder), ...metadata });
+    } catch { /* Ignore folders that do not contain a complete modpack. */ }
   }
   return items;
 }
