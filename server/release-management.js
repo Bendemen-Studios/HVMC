@@ -64,17 +64,24 @@ export function suggestNextModpackVersion(currentVersion) {
 }
 
 export function inferMinecraftVersionFromModList(files) {
-  const mods = files.filter(file => /^content\/mods\/[^/]+\.jar$/i.test(file.path));
+  const modPaths = files.filter(file => /^content\\/(?:26\\.\\d+|experimental)\\/mods\\/[^/]+\\.jar$/i.test(file.path));
+  const folders = new Set(modPaths.map(file => file.path.split('/')[1]));
+  if (folders.size !== 1) throw new Error(folders.size === 0
+    ? 'Geen versiegebonden modmap gevonden (content/26.2, content/26.3 of content/experimental).'
+    : 'De content-index bevat meerdere modpackkanalen: ' + [...folders].join(', '));
+  const folder = [...folders][0];
   const versions = new Set();
-  for (const file of mods) {
+  for (const file of modPaths) {
     const name = file.path.split('/').pop();
-    for (const match of name.matchAll(/(?:mc|minecraft)[-_]?(\d+\.\d+(?:\.\d+)?)/ig)) versions.add(match[1].replace(/\.0$/, ''));
+    for (const match of name.matchAll(/(?:mc|minecraft)[-_]?(\\d+\\.\\d+(?:\\.\\d+)?)/ig)) versions.add(match[1].replace(/\\.0$/, ''));
   }
-  if (versions.size !== 1) throw new Error(versions.size === 0
+  if (folder !== 'experimental' && versions.size !== 1) throw new Error(versions.size === 0
     ? 'Minecraft-versie kon niet uit de modlijst worden herkend.'
     : 'De modlijst bevat meerdere Minecraft-versies: ' + [...versions].join(', '));
-  return [...versions][0];
+  if (folder === 'experimental' && versions.size > 1) throw new Error('De experimentele modlijst bevat meerdere Minecraft-versies: ' + [...versions].join(', '));
+  return folder === 'experimental' ? ([...versions][0] || 'experimental') : [...versions][0];
 }
+
 async function getModpackMetadata(sourceRef) {
   const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + sourceRef + '/content-index.json', { signal: AbortSignal.timeout(12000) });
   if (!response.ok) throw new Error('content-index.json niet gevonden voor deze modpackcommit.');
@@ -86,14 +93,17 @@ async function getModpackMetadata(sourceRef) {
       throw new Error('De modpack content-index bevat een ongeldig bestand.');
   }
   const minecraftVersion = inferMinecraftVersionFromModList(index.files);
+  const folder = index.files.find(file => /^content\\/(?:26\\.\\d+|experimental)\\/mods\\//i.test(file.path))?.path.split('/')[1];
+  if (!folder) throw new Error('Geen versiegebonden modpackkanaal gevonden.');
+  const escapedFolder = folder.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
   const profiles = index.files.map(file => {
-    const match = file.path.match(/^content\/versions\/(fabric-loader-[^/]+)\/fabric-loader-[^/]+\.json$/);
+    const match = file.path.match(new RegExp('^content/' + escapedFolder + '/versions/(fabric-loader-[^/]+)/fabric-loader-[^/]+\\\\.json$'));
     return match ? match[1] : null;
   }).filter(Boolean);
   if (profiles.length !== 1) throw new Error('Er moet precies één Fabric-profiel in de modpack-content staan.');
   if (!profiles[0].endsWith('-' + minecraftVersion))
     throw new Error('Fabric-profiel ' + profiles[0] + ' komt niet overeen met Minecraft ' + minecraftVersion + ' uit de modlijst.');
-  return { minecraftVersion, fabricProfile: profiles[0], fileCount: index.files.length };
+  return { minecraftVersion, fabricProfile: profiles[0], contentFolder: folder, fileCount: index.files.length };
 }
 async function fetchGitHubCandidates(channel, query = '', filters = {}) {
   const q = String(query || '').trim().toLowerCase();
@@ -159,6 +169,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
   const releaseColumns = db.prepare('PRAGMA table_info(release_versions)').all().map(column => column.name);
   if (!releaseColumns.includes('minecraft_version')) db.exec('ALTER TABLE release_versions ADD COLUMN minecraft_version TEXT');
   if (!releaseColumns.includes('fabric_profile')) db.exec('ALTER TABLE release_versions ADD COLUMN fabric_profile TEXT');
+  if (!releaseColumns.includes('content_folder')) db.exec('ALTER TABLE release_versions ADD COLUMN content_folder TEXT');
 
   const ensureChannel = db.prepare('INSERT OR IGNORE INTO release_channels(channel,current_release_id) VALUES (?,NULL)');
   ensureChannel.run('launcher');
@@ -168,7 +179,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     const channel = String(req.params.channel || '').toLowerCase();
     if (!CHANNELS.has(channel)) return res.status(404).json({ error: 'Updatekanaal niet gevonden.' });
     const release = db.prepare(`
-      SELECT r.id,r.channel,r.version,r.source_ref AS sourceRef,r.notes,r.minecraft_version AS minecraftVersion,r.fabric_profile AS fabricProfile,r.published_at AS publishedAt
+      SELECT r.id,r.channel,r.version,r.source_ref AS sourceRef,r.notes,r.minecraft_version AS minecraftVersion,r.fabric_profile AS fabricProfile,r.content_folder AS contentFolder,r.published_at AS publishedAt
       FROM release_channels c JOIN release_versions r ON r.id=c.current_release_id
       WHERE c.channel=? AND r.status='published'
     `).get(channel);
@@ -191,7 +202,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     if (!requireAdmin(req, res)) return;
     const current = db.prepare('SELECT channel,current_release_id AS currentReleaseId FROM release_channels').all();
     const releases = db.prepare(`
-      SELECT id,channel,version,source_ref AS sourceRef,notes,minecraft_version AS minecraftVersion,fabric_profile AS fabricProfile,status,created_by AS createdBy,
+      SELECT id,channel,version,source_ref AS sourceRef,notes,minecraft_version AS minecraftVersion,fabric_profile AS fabricProfile,content_folder AS contentFolder,status,created_by AS createdBy,
         created_at AS createdAt,published_at AS publishedAt
       FROM release_versions ORDER BY created_at DESC,id DESC LIMIT 1000
     `).all();
@@ -232,7 +243,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       const result = db.prepare(`
         INSERT INTO release_versions(channel,version,source_ref,notes,status,created_by,created_at,minecraft_version,fabric_profile)
         VALUES (?,?,?,?, 'pending', ?, ?, ?, ?)
-      `).run(candidate.channel,candidate.version,candidate.sourceRef,candidate.notes,createdBy,new Date().toISOString(),candidate.minecraftVersion || null,candidate.fabricProfile || null);
+      `).run(candidate.channel,candidate.version,candidate.sourceRef,candidate.notes,createdBy,new Date().toISOString(),candidate.minecraftVersion || null,candidate.fabricProfile || null,candidate.contentFolder || null);
       res.status(201).json({ ok: true, id: Number(result.lastInsertRowid), status: 'pending' });
     } catch (error) {
       if (String(error.message).includes('UNIQUE')) return res.status(409).json({ error: 'Deze versie is al geregistreerd.' });
@@ -249,7 +260,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       return res.status(409).json({ error: 'Deze release kan niet worden gepubliceerd.' });
     try {
       await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref });
-      if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,id); }
+      if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=?,content_folder=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,metadata.contentFolder,id); }
     } catch (error) {
       return res.status(409).json({ error: 'Publicatie geblokkeerd: ' + (error.message || 'validatie mislukt.') });
     }
