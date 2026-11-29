@@ -1,16 +1,17 @@
 name: Update HVMC 26.3 mods from Modrinth
 on:
-  push:
-    branches:
-      - feature/versioned-modpack-channels
-    paths:
-      - scripts/update-hvmc-26.3-mods.py
-      - .github/workflows/update-hvmc-26.3-mods.yml
   workflow_dispatch:
+    inputs:
+      confirm_update:
+        description: "Bevestig dat de HVMC 26.3-mods nu bijgewerkt mogen worden"
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
   update:
+    if: inputs.confirm_update == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
