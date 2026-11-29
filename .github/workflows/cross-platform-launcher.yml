@@ -1,6 +1,6 @@
 name: Cross-platform launcher CI
 
-on:
+"on":
   push:
     branches: [cross-platform-development]
   pull_request:
