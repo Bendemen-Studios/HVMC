@@ -10,6 +10,15 @@ const LAUNCHER_ASSETS = [
   'HVMC-SHA256SUMS.txt'
 ];
 
+export function suggestNextModpackVersion(currentVersion) {
+  const match = String(currentVersion || '').trim().match(/^(\d{1,3})\.(\d{1,3})$/);
+  if (!match) return '1.0';
+  const major = Number(match[1]);
+  const minor = Number(match[2]);
+  if (!Number.isSafeInteger(major) || !Number.isSafeInteger(minor)) return '1.0';
+  return major + '.' + (minor + 1);
+}
+
 async function validateGitHubRelease(candidate) {
   if (candidate.channel === 'launcher') {
     const response = await fetch('https://api.github.com/repos/' + REPO + '/releases/tags/' + encodeURIComponent(candidate.sourceRef), {
