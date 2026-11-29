@@ -82,6 +82,24 @@ export function inferMinecraftVersionFromModList(files, requestedFolder) {
   if (versions.size > 1) throw new Error('De modlijst bevat meerdere Minecraft-versies.');
   return folder === 'experimental' ? ([...versions][0] || 'experimental') : [...versions][0];
 }
+export function selectFabricProfile(files, minecraftVersion, loaderVersions = []) {
+  const prefix = 'content/' + files.contentFolder + '/versions/';
+  const profiles = files.indexFiles.map(file => {
+    if (!file.path.startsWith(prefix)) return null;
+    const p = file.path.slice(prefix.length).split('/');
+    return p.length === 2 && p[0].startsWith('fabric-loader-') && p[1] === p[0] + '.json' ? p[0] : null;
+  }).filter(Boolean);
+  if (profiles.length > 1) throw new Error('Er staan meerdere Fabric-profielen in de gekozen contentmap.');
+  if (profiles.length === 1) {
+    if (minecraftVersion !== 'experimental' && !profiles[0].endsWith('-' + minecraftVersion))
+      throw new Error('Fabric-profiel komt niet overeen met Minecraft ' + minecraftVersion + '.');
+    return profiles[0];
+  }
+  const compatible = loaderVersions.filter(item => item?.loader?.version && item?.loader?.stable === true);
+  const selected = compatible[0] || loaderVersions.find(item => item?.loader?.version);
+  if (!selected) throw new Error('Geen stabiele Fabric Loader-versie gevonden voor Minecraft ' + minecraftVersion + '.');
+  return 'fabric-loader-' + selected.loader.version + '-' + minecraftVersion;
+}
 async function getModpackMetadata(sourceRef, requestedFolder) {
   const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + sourceRef + '/content-index.json', { signal: AbortSignal.timeout(12000) });
   if (!response.ok) throw new Error('content-index.json niet gevonden voor deze modpackcommit.');
@@ -98,16 +116,29 @@ async function getModpackMetadata(sourceRef, requestedFolder) {
     return p.length >= 4 && p[0] === 'content' && p[1] === requestedFolder && p[2] === 'mods';
   })?.path.split('/')[1];
   if (!folder) throw new Error('De gekozen contentmap ontbreekt in deze GitHub-commit.');
-  const prefix = 'content/' + folder + '/versions/';
-  const profiles = index.files.map(file => {
-    if (!file.path.startsWith(prefix)) return null;
-    const p = file.path.slice(prefix.length).split('/');
-    return p.length === 2 && p[0].startsWith('fabric-loader-') && p[1] === p[0] + '.json' ? p[0] : null;
-  }).filter(Boolean);
-  if (profiles.length !== 1) throw new Error('Er moet precies één Fabric-profiel in de gekozen contentmap staan.');
-  if (minecraftVersion !== 'experimental' && !profiles[0].endsWith('-' + minecraftVersion))
-    throw new Error('Fabric-profiel komt niet overeen met Minecraft ' + minecraftVersion + '.');
-  return { minecraftVersion, fabricProfile: profiles[0], contentFolder: folder, fileCount: index.files.length };
+  const indexedProfiles = index.files.filter(file => file.path.startsWith('content/' + folder + '/versions/'));
+  let loaderVersions = [];
+  if (!indexedProfiles.length) {
+    const metaResponse = await fetch('https://meta.fabricmc.net/v2/versions/loader/' + encodeURIComponent(minecraftVersion), {
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!metaResponse.ok) throw new Error('Fabric Meta kon geen compatibele Loader-versies voor Minecraft ' + minecraftVersion + ' leveren.');
+    loaderVersions = await metaResponse.json();
+    if (!Array.isArray(loaderVersions) || !loaderVersions.length)
+      throw new Error('Fabric Loader ondersteunt Minecraft ' + minecraftVersion + ' niet.');
+  }
+  const fabricProfile = selectFabricProfile({ indexFiles: index.files, contentFolder: folder }, minecraftVersion, loaderVersions);
+  if (!indexedProfiles.length) {
+    const loaderVersion = fabricProfile.slice('fabric-loader-'.length, -('-' + minecraftVersion).length);
+    const profileResponse = await fetch('https://meta.fabricmc.net/v2/versions/loader/' + encodeURIComponent(minecraftVersion) + '/' + encodeURIComponent(loaderVersion) + '/profile/json', {
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!profileResponse.ok) throw new Error('Het officiële Fabric-profiel kon niet worden opgehaald.');
+    const profile = await profileResponse.json();
+    if (profile?.id !== fabricProfile || profile?.inheritsFrom !== minecraftVersion || !profile?.mainClass || !Array.isArray(profile?.libraries))
+      throw new Error('Fabric Meta leverde een ongeldig Fabric-profiel.');
+  }
+  return { minecraftVersion, fabricProfile, contentFolder: folder, fileCount: index.files.length };
 }
 async function fetchGitHubCandidates(channel, query = '', filters = {}) {
   const q = String(query || '').trim().toLowerCase();
