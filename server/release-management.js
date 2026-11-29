@@ -64,7 +64,12 @@ export function suggestNextModpackVersion(currentVersion) {
 }
 
 export function inferMinecraftVersionFromModList(files) {
-  const modPaths = files.filter(file => /^content\\/(?:26\\.\\d+|experimental)\\/mods\\/[^/]+\\.jar$/i.test(file.path));
+  const modPaths = files.filter(file => {
+    const parts = String(file.path || '').split('/');
+    return parts.length === 4 && parts[0] === 'content' &&
+      (parts[1] === '26.2' || parts[1] === '26.3' || parts[1] === 'experimental') &&
+      parts[2] === 'mods' && parts[3].toLowerCase().endsWith('.jar');
+  });
   const folders = new Set(modPaths.map(file => file.path.split('/')[1]));
   if (folders.size !== 1) throw new Error(folders.size === 0
     ? 'Geen versiegebonden modmap gevonden (content/26.2, content/26.3 of content/experimental).'
@@ -73,7 +78,8 @@ export function inferMinecraftVersionFromModList(files) {
   const versions = new Set();
   for (const file of modPaths) {
     const name = file.path.split('/').pop();
-    for (const match of name.matchAll(/(?:mc|minecraft)[-_]?(\\d+\\.\\d+(?:\\.\\d+)?)/ig)) versions.add(match[1].replace(/\\.0$/, ''));
+    const match = name.match(/(?:mc|minecraft)[-_]?([0-9]+[.][0-9]+(?:[.][0-9]+)?)/i);
+    if (match) versions.add(match[1].replace(/[.]0$/, ''));
   }
   if (folder !== 'experimental' && versions.size !== 1) throw new Error(versions.size === 0
     ? 'Minecraft-versie kon niet uit de modlijst worden herkend.'
@@ -81,7 +87,6 @@ export function inferMinecraftVersionFromModList(files) {
   if (folder === 'experimental' && versions.size > 1) throw new Error('De experimentele modlijst bevat meerdere Minecraft-versies: ' + [...versions].join(', '));
   return folder === 'experimental' ? ([...versions][0] || 'experimental') : [...versions][0];
 }
-
 async function getModpackMetadata(sourceRef) {
   const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + sourceRef + '/content-index.json', { signal: AbortSignal.timeout(12000) });
   if (!response.ok) throw new Error('content-index.json niet gevonden voor deze modpackcommit.');
@@ -93,12 +98,18 @@ async function getModpackMetadata(sourceRef) {
       throw new Error('De modpack content-index bevat een ongeldig bestand.');
   }
   const minecraftVersion = inferMinecraftVersionFromModList(index.files);
-  const folder = index.files.find(file => /^content\\/(?:26\\.\\d+|experimental)\\/mods\\//i.test(file.path))?.path.split('/')[1];
+  const folder = index.files.find(file => {
+    const parts = String(file.path || '').split('/');
+    return parts.length >= 4 && parts[0] === 'content' &&
+      (parts[1] === '26.2' || parts[1] === '26.3' || parts[1] === 'experimental') && parts[2] === 'mods';
+  })?.path.split('/')[1];
   if (!folder) throw new Error('Geen versiegebonden modpackkanaal gevonden.');
-  const escapedFolder = folder.replace(/[.*+?^${}()|[\\]\\]/g, '\\folder.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')');
+  const prefix = 'content/' + folder + '/versions/';
   const profiles = index.files.map(file => {
-    const match = file.path.match(new RegExp('^content/' + escapedFolder + '/versions/(fabric-loader-[^/]+)/fabric-loader-[^/]+\\.json$'));
-    return match ? match[1] : null;
+    if (!file.path.startsWith(prefix)) return null;
+    const parts = file.path.slice(prefix.length).split('/');
+    return parts.length === 2 && parts[0].startsWith('fabric-loader-') &&
+      parts[1] === parts[0] + '.json' ? parts[0] : null;
   }).filter(Boolean);
   if (profiles.length !== 1) throw new Error('Er moet precies één Fabric-profiel in de modpack-content staan.');
   if (!profiles[0].endsWith('-' + minecraftVersion))
