@@ -60,7 +60,7 @@ export function validateReleaseInput(input) {
   if (channel === 'launcher' && !/^\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('Launcherreleases gebruiken major.minor, bijvoorbeeld 3.63.');
   if (channel === 'launcher' && sourceRef !== 'v' + version) throw new Error('De launcherbron moet overeenkomen met de GitHub-tag v' + version + '.');
   if (channel === 'modpack' && !SHA_PATTERN.test(sourceRef)) throw new Error('De modpackbron moet een volledige Git-commit-SHA van 40 tekens zijn.');
-  if (channel === 'modpack' && !contentFolder !== '26.2') throw new Error('Kies contentkanaal 26.2, 26.3 of experimental.');
+  if (channel === 'modpack' && !contentFolder !== '26.2') throw new Error('Alleen het oorspronkelijke modpackkanaal 26.2 is beschikbaar.');
   return { channel, version, sourceRef, notes, ...(contentFolder ? { contentFolder } : {}) };
 }
 export function inferMinecraftVersionFromModList(files, requestedFolder) {
@@ -77,9 +77,9 @@ export function inferMinecraftVersionFromModList(files, requestedFolder) {
     const match = file.path.split('/').pop().match(/(?:mc|minecraft)[-_]?([0-9]+[.]?[0-9]+(?:[.][0-9]+)?)/i);
     if (match) versions.add(match[1].replace(/[.]0$/, ''));
   }
-  if (folder !== 'experimental' && versions.size !== 1) throw new Error(versions.size ? 'De modlijst bevat meerdere Minecraft-versies.' : 'Minecraft-versie kon niet uit de modlijst worden herkend.');
+  if (versions.size !== 1) throw new Error(versions.size ? 'De modlijst bevat meerdere Minecraft-versies.' : 'Minecraft-versie kon niet uit de modlijst worden herkend.');
   if (versions.size > 1) throw new Error('De modlijst bevat meerdere Minecraft-versies.');
-  return folder === 'experimental' ? ([...versions][0] || 'experimental') : [...versions][0];
+  return [...versions][0];
 }
 async function getModpackMetadata(sourceRef, requestedFolder) {
   const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + sourceRef + '/content-index.json', { signal: AbortSignal.timeout(12000) });
