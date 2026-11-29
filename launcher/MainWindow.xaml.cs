@@ -97,7 +97,7 @@ public partial class MainWindow : Window
     private readonly string _root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bendemen", "HVMC");
     private readonly string _launcherLogPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bendemen", "HVMC", "launcher.log");
     private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
-    private static readonly TimeSpan LauncherVersionCheckTimeout = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan LauncherVersionCheckTimeout = TimeSpan.FromSeconds(10);
     private readonly HttpClient _minecraftHttp = CreateMinecraftHttpClient();
     private string? _clientId;
     private string? _deviceToken;
@@ -118,10 +118,7 @@ public partial class MainWindow : Window
         // The release workflow uses major.minor versions (for example 3.57).
         // App.AppVersion is the assembly version (for example 3.57.0), so show
         // the actual release number without the implicit .0 build component.
-        if (Version.TryParse(App.AppVersion, out var releaseVersion))
-            VersionText.Text = $"Versie: v{releaseVersion.Major}.{releaseVersion.Minor}";
-        else
-            VersionText.Text = $"Versie: v{App.AppVersion}";
+        RefreshVersionDisplay();
 
         Directory.CreateDirectory(_root);
         WriteLauncherLog("Launcher gestart.");
@@ -1002,6 +999,52 @@ public partial class MainWindow : Window
         // must exit before HVMC.exe can be renamed/replaced.
         Environment.Exit(0);
     }
+    private void RefreshVersionDisplay()
+    {
+        var launcherText = Version.TryParse(App.AppVersion, out var releaseVersion)
+            ? $"Launcher v{releaseVersion.Major}.{releaseVersion.Minor}"
+            : $"Launcher v{App.AppVersion}";
+
+        var statePath = Path.Combine(_root, "state.json");
+        if (!File.Exists(statePath))
+        {
+            VersionText.Text = $"{launcherText} | Modpack nog niet geïnstalleerd";
+            return;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(statePath));
+            var root = document.RootElement;
+            var installedVersion = root.TryGetProperty("installedVersion", out var installedElement)
+                ? installedElement.GetString()
+                : null;
+            var minecraftVersion = root.TryGetProperty("minecraftVersion", out var minecraftElement)
+                ? minecraftElement.GetString()
+                : null;
+            var channel = root.TryGetProperty("contentFolder", out var channelElement)
+                ? channelElement.GetString()
+                : null;
+
+            if (string.IsNullOrWhiteSpace(minecraftVersion))
+            {
+                VersionText.Text = $"{launcherText} | Modpackstatus onbekend";
+                return;
+            }
+
+            var channelText = string.IsNullOrWhiteSpace(channel) ? "" : $" [{channel}]";
+            var packText = string.IsNullOrWhiteSpace(installedVersion)
+                ? $"Minecraft {minecraftVersion}"
+                : $"Modpack {installedVersion} · Minecraft {minecraftVersion}";
+            VersionText.Text = $"{launcherText} | {packText}{channelText}";
+        }
+        catch (Exception ex)
+        {
+            WriteLauncherLog($"Lokale modpackversie kon niet worden weergegeven: {ex.Message}");
+            VersionText.Text = $"{launcherText} | Modpackstatus niet leesbaar";
+        }
+    }
+
     private void LoadModpackRuntimeState()
     {
         var statePath = Path.Combine(_root, "state.json");
@@ -1032,6 +1075,7 @@ public partial class MainWindow : Window
         _fabricVersion = fabricProfile.Substring(prefix.Length, fabricProfile.Length - prefix.Length - minecraftVersion.Length - 1);
         if (string.IsNullOrWhiteSpace(_fabricVersion))
             throw new InvalidOperationException("De Fabric-versie kon niet uit het goedgekeurde profiel worden gelezen.");
+        RefreshVersionDisplay();
         WriteLauncherLog($"Goedgekeurde modpack runtime: Minecraft {_minecraftVersion}, Fabric {_fabricVersion}.");
     }
 
