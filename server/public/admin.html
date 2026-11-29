@@ -71,7 +71,7 @@ async function load(){try{const [d,orgData]=await Promise.all([api('/v1/status')
 
 let githubCandidates=[];
 function releaseStatus(status){return ({pending:'WACHT OP GOEDKEURING',published:'LIVE',superseded:'EERDERE VERSIE',rejected:'AFGEKEURD'})[status]||status}
-async function loadReleases(){try{const data=await api('/v1/admin/releases');const current=new Map((data.current||[]).map(x=>[x.channel,x.currentReleaseId]));const query=($('releaseHistorySearch')?.value||'').trim().toLowerCase();const allItems=(data.releases||[]);const filtered=allItems.filter(x=>x.channel===$('releaseChannel').value).filter(x=>!query||[x.version,x.sourceRef,x.notes,x.status].some(v=>String(v||'').toLowerCase().includes(query)));const items=query?filtered:filtered.slice(0,5);$('releaseGrid').innerHTML=items.map(x=>{const active=current.get(x.channel)===x.id;const channel=x.channel==='launcher'?'Launcher':'Centrale modpack';return '<article class="card"><div class="cardtop"><div class="slot">'+esc(channel)+' v'+esc(x.version)+'</div><span class="pill '+(active?'free':x.status==='pending'?'off':'busy')+'">'+esc(releaseStatus(x.status))+'</span></div><div class="meta">Bron: '+esc(x.sourceRef)+(x.minecraftVersion?'<br>Minecraft: '+esc(x.minecraftVersion):'')+'<br>Aangemaakt: '+esc(x.createdAt)+'<br>Door: '+esc(x.createdBy)+'<br>'+(x.publishedAt?'Gepubliceerd: '+esc(x.publishedAt)+'<br>':'')+esc(x.notes||'Geen opmerkingen.')+'</div><div class="actions">'+((x.status==='pending'||x.status==='superseded')?'<button onclick="publishRelease('+x.id+')">'+(active?'Huidige versie':'Instellen als huidige versie')+'</button>':'')+(x.status==='pending'?'<button class="danger" onclick="rejectRelease('+x.id+')">Afkeuren</button>':'')+'</div></article>'}).join('')||'<div class="msg">Geen releases gevonden. Gebruik GitHub ophalen om versies te importeren.</div>';$('releaseMsg').innerHTML='<span class="ok">Releaseoverzicht bijgewerkt.</span>'}catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}}
+async function loadReleases(){try{const data=await api('/v1/admin/releases');const current=new Map((data.current||[]).map(x=>[x.channel,x.currentReleaseId]));const query=($('releaseHistorySearch')?.value||'').trim().toLowerCase();const allItems=(data.releases||[]);const filtered=allItems.filter(x=>x.channel===$('releaseChannel').value).filter(x=>!query||[x.version,x.sourceRef,x.notes,x.status].some(v=>String(v||'').toLowerCase().includes(query)));const items=query?filtered:filtered.slice(0,5);$('releaseGrid').innerHTML=items.map(x=>{const active=current.get(x.channel)===x.id;const channel=x.channel==='launcher'?'Launcher':'Centrale modpack';return '<article class="card"><div class="cardtop"><div class="slot">'+esc(channel)+(x.contentFolder?' · '+esc(x.contentFolder):'')+' v'+esc(x.version)+'</div><span class="pill '+(active?'free':x.status==='pending'?'off':'busy')+'">'+esc(releaseStatus(x.status))+'</span></div><div class="meta">Bron: '+esc(x.sourceRef)+(x.minecraftVersion?'<br>Minecraft: '+esc(x.minecraftVersion):'')+'<br>Aangemaakt: '+esc(x.createdAt)+'<br>Door: '+esc(x.createdBy)+'<br>'+(x.publishedAt?'Gepubliceerd: '+esc(x.publishedAt)+'<br>':'')+esc(x.notes||'Geen opmerkingen.')+'</div><div class="actions">'+((x.status==='pending'||x.status==='superseded')?'<button onclick="publishRelease('+x.id+')">'+(active?'Huidige versie':'Instellen als huidige versie')+'</button>':'')+(x.status==='pending'?'<button class="danger" onclick="rejectRelease('+x.id+')">Afkeuren</button>':'')+'</div></article>'}).join('')||'<div class="msg">Geen releases gevonden. Gebruik GitHub ophalen om versies te importeren.</div>';$('releaseMsg').innerHTML='<span class="ok">Releaseoverzicht bijgewerkt.</span>'}catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}}
 
 async function loadGithubReleases(){
   const channel=$('releaseChannel').value,query=$('githubReleaseSearch').value.trim();
@@ -83,7 +83,7 @@ async function loadGithubReleases(){
     if(dateFrom)params.set('dateFrom',dateFrom);
     const data=await api('/v1/admin/releases/github?'+params.toString());
     githubCandidates=data.items||[];
-    $('githubReleaseGrid').innerHTML=githubCandidates.map((x,i)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Modpack '+(x.version||x.sourceRef.slice(0,8)))+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'">Bron: '+esc(x.sourceRef)+'<br>Datum: '+esc(x.publishedAt||'Onbekend')+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen versies gevonden binnen deze datumfilters.</div>';
+    $('githubReleaseGrid').innerHTML=githubCandidates.map((x,i)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Modpack '+(x.contentFolder?x.contentFolder+' · ':'')+(x.version||x.sourceRef.slice(0,8)))+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'">Bron: '+esc(x.sourceRef)+'<br>Datum: '+esc(x.publishedAt||'Onbekend')+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen versies gevonden binnen deze datumfilters.</div>';
     $('githubReleaseMsg').textContent=githubCandidates.length+' GitHub-versies gevonden met de gekozen filters.';
   }catch(e){$('githubReleaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
   finally{$('githubPullBtn').disabled=false}
@@ -128,12 +128,12 @@ async function selectGithubRelease(index){
     version=suggested.trim();
   }
   if(!version)return alert('Geen geldig versienummer gevonden.');
-  const label=item.channel==='launcher'?'Launcher v'+version:'Modpack v'+version;
+  const label=item.channel==='launcher'?'Launcher v'+version:'Modpack '+(item.contentFolder||'')+' v'+version;
   if(!confirm(label+' instellen als huidige versie? Dit wordt direct de actieve versie voor clients. Je kunt later altijd een andere versie selecteren.'))return;
   const button=document.querySelectorAll('.github-card button')[index];if(button)button.disabled=true;
   try{
     let data=await api('/v1/admin/releases');
-    let existing=(data.releases||[]).find(x=>x.channel===item.channel&&x.version===version&&x.sourceRef===item.sourceRef);
+    let existing=(data.releases||[]).find(x=>x.channel===item.channel&&x.version===version&&x.sourceRef===item.sourceRef&&(!item.contentFolder||x.contentFolder===item.contentFolder));
     if(existing){
       if(existing.status==='published'&&(data.current||[]).some(x=>x.channel===item.channel&&x.currentReleaseId===existing.id)){
         $('releaseMsg').innerHTML='<span class="ok">'+esc(label)+' is al de huidige versie.</span>';return;
@@ -141,7 +141,7 @@ async function selectGithubRelease(index){
       if(!['pending','superseded'].includes(existing.status))throw Error('Deze versie staat al geregistreerd met status '+existing.status+'.');
       await api('/v1/admin/releases/'+existing.id+'/publish',{method:'POST',body:'{}'});
     }else{
-      await api('/v1/admin/releases',{method:'POST',body:JSON.stringify({channel:item.channel,version,sourceRef:item.sourceRef,notes:item.notes||''})});
+      await api('/v1/admin/releases',{method:'POST',body:JSON.stringify({channel:item.channel,version,sourceRef:item.sourceRef,contentFolder:item.contentFolder,notes:item.notes||''})});
       data=await api('/v1/admin/releases');
       existing=(data.releases||[]).find(x=>x.channel===item.channel&&x.version===version&&x.sourceRef===item.sourceRef);
       if(!existing)throw Error('Versie is aangemaakt maar kon niet worden teruggevonden om actief te maken.');
