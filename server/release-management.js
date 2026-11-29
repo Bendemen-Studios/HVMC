@@ -95,9 +95,9 @@ async function getModpackMetadata(sourceRef) {
   const minecraftVersion = inferMinecraftVersionFromModList(index.files);
   const folder = index.files.find(file => /^content\\/(?:26\\.\\d+|experimental)\\/mods\\//i.test(file.path))?.path.split('/')[1];
   if (!folder) throw new Error('Geen versiegebonden modpackkanaal gevonden.');
-  const escapedFolder = folder.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&');
+  const escapedFolder = folder.replace(/[.*+?^${}()|[\\]\\]/g, '\\folder.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')');
   const profiles = index.files.map(file => {
-    const match = file.path.match(new RegExp('^content/' + escapedFolder + '/versions/(fabric-loader-[^/]+)/fabric-loader-[^/]+\\\\.json$'));
+    const match = file.path.match(new RegExp('^content/' + escapedFolder + '/versions/(fabric-loader-[^/]+)/fabric-loader-[^/]+\\.json$'));
     return match ? match[1] : null;
   }).filter(Boolean);
   if (profiles.length !== 1) throw new Error('Er moet precies één Fabric-profiel in de modpack-content staan.');
