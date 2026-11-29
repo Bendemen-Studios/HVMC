@@ -80,7 +80,7 @@ public final class HvmcLaunchSession {
                 android.util.Log.e("HVMC", "Account-pool heartbeat failed (" + failures + ").");
                 // Never allow a running client to outlive its server-side lease.
                 if (error instanceof SecurityException || failures >= 2) {
-                    android.util.Process.killProcess(android.os.Process.myPid());
+                    android.os.Process.killProcess(android.os.Process.myPid());
                 }
             }
         }, 5, 5, TimeUnit.SECONDS);
