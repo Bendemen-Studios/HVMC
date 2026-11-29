@@ -98,3 +98,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# Explicitly requested mod refresh: 2026-11-29.
