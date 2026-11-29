@@ -1,7 +1,7 @@
 # Manual CI retrigger: verify repository Actions execution after settings review.
 name: HVMC Quality Checks
 
-on:
+"on":
   push:
     branches: [main, '**']
   pull_request:
