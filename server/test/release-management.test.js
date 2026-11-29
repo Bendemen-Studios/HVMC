@@ -71,3 +71,16 @@ test('infers only the requested channel from a commit containing multiple modpac
   assert.equal(inferMinecraftVersionFromModList(files, '26.3'), '26.3');
   assert.throws(() => inferMinecraftVersionFromModList(files), /meerdere contentkanalen/);
 });
+
+
+test('accepts a modpack folder discovered in GitHub without a hard-coded allowlist', () => {
+  const sourceRef = 'c'.repeat(40);
+  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.6', sourceRef, contentFolder: '26.4-preview' }).contentFolder, '26.4-preview');
+  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.6', sourceRef, contentFolder: '../private' }), /geldige GitHub-contentmap/);
+});
+
+test('infers Minecraft version from a newly added content folder', () => {
+  assert.equal(inferMinecraftVersionFromModList([
+    { path: 'content/26.4-preview/mods/example-mc26.4.jar' }
+  ], '26.4-preview'), '26.4');
+});
