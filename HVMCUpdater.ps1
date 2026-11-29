@@ -109,19 +109,21 @@ function Get-RemoteContentIndex {
             $contentFolder=[string]$approved.contentFolder
             if([string]::IsNullOrWhiteSpace($contentFolder)){ $contentFolder='26.2' }
             if($contentFolder -notin @('26.2','26.3','experimental')){ throw "Onbekend modpackkanaal: $contentFolder" }
-            if($sourceRef -notmatch '^[a-fA-F0-9]{40}$'){throw 'Goedgekeurde modpackrelease bevat geen geldige commit-SHA.'}
-            if([string]::IsNullOrWhiteSpace($minecraftVersion) -or [string]::IsNullOrWhiteSpace($fabricProfile)){throw 'Goedgekeurde modpackrelease mist Minecraft/Fabric metadata.'}
-            if($fabricProfile -notmatch ('-' + [regex]::Escape($minecraftVersion) + '$')){throw 'Fabric-profiel komt niet overeen met de Minecraft-versie.'}
+            if($sourceRef -notmatch '^[a-fA-F0-9]{40}$'){ throw 'Goedgekeurde modpackrelease bevat geen geldige commit-SHA.' }
+            if([string]::IsNullOrWhiteSpace($minecraftVersion) -or [string]::IsNullOrWhiteSpace($fabricProfile)){ throw 'Goedgekeurde modpackrelease mist Minecraft/Fabric metadata.' }
+            if($fabricProfile -notmatch ('-' + [regex]::Escape($minecraftVersion) + '$')){ throw 'Fabric-profiel komt niet overeen met de Minecraft-versie.' }
+
             $indexUrl="https://raw.githubusercontent.com/$Repo/$sourceRef/content-index.json"
             $response=Invoke-WebRequest -Uri $indexUrl -Headers @{'User-Agent'='HVMC-School-Launcher'} -UseBasicParsing -TimeoutSec 30
             $index=$response.Content | ConvertFrom-Json
-            if($null -eq $index.files -or @($index.files).Count -eq 0){throw 'GitHub content-index.json bevat geen bestanden.'}
+            if($null -eq $index.files -or @($index.files).Count -eq 0){ throw 'GitHub content-index.json bevat geen bestanden.' }
+
             $channelPrefix="content/$contentFolder/"
             $files=@($index.files | Where-Object { ([string]$_.path).StartsWith($channelPrefix,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
                 $sourcePath=[string]$_.path
                 $relative=$sourcePath.Substring($channelPrefix.Length)
-                if([string]::IsNullOrWhiteSpace($relative) -or $relative.Contains('..') -or [IO.Path]::IsPathRooted($relative)){throw "Onveilig content-index pad: $sourcePath"}
-                if([string]$_.sha -notmatch '^[a-fA-F0-9]{40}$'){throw "Ongeldige Git SHA in content-index: $sourcePath"}
+                if([string]::IsNullOrWhiteSpace($relative) -or $relative.Contains('..') -or [IO.Path]::IsPathRooted($relative)){ throw "Onveilig content-index pad: $sourcePath" }
+                if([string]$_.sha -notmatch '^[a-fA-F0-9]{40}$'){ throw "Ongeldige Git SHA in content-index: $sourcePath" }
                 [pscustomobject]@{
                     path="content/$relative"
                     sourcePath=$sourcePath
@@ -129,24 +131,36 @@ function Get-RemoteContentIndex {
                     download="https://raw.githubusercontent.com/$Repo/$sourceRef/$sourcePath"
                 }
             })
-            if($files.Count -eq 0){throw "Het goedgekeurde contentkanaal $contentFolder bevat geen bestanden."}
+            if($files.Count -eq 0){ throw "Het goedgekeurde contentkanaal $contentFolder bevat geen bestanden." }
+
             $profilePath="content/$contentFolder/versions/$fabricProfile/$fabricProfile.json"
-            $indexedProfile = [bool]($files | Where-Object { $_.sourcePath -eq $profilePath })
-            $profileUrl = $null
-            if (-not $indexedProfile) {
-                # New Minecraft releases can be approved before the profile JSON
-                # is mirrored into the HVMC content repository. Fetch the exact
-                # official profile for the approved Fabric Loader instead.
-                $loaderMatch = [regex]::Match($fabricProfile, '^fabric-loader-(.+)-' + [regex]::Escape($minecraftVersion) + '
+            $indexedProfile=[bool]($files | Where-Object { $_.sourcePath -eq $profilePath })
+            $profileUrl=$null
+            if(-not $indexedProfile){
+                $loaderMatch=[regex]::Match($fabricProfile,'^fabric-loader-(.+)-'+[regex]::Escape($minecraftVersion)+'$')
+                if(-not $loaderMatch.Success){ throw "Fabric-profiel heeft een ongeldige naam: $fabricProfile" }
+                $loaderVersion=$loaderMatch.Groups[1].Value
+                $profileUrl="https://meta.fabricmc.net/v2/versions/loader/$minecraftVersion/$loaderVersion/profile/json"
+                Log "Fabric-profiel wordt opgehaald via Fabric Meta: Minecraft $minecraftVersion / Loader $loaderVersion."
+            }
+
+            return [pscustomobject]@{
+                TreeSha=("$([string]$index.treeSha):$contentFolder")
+                Files=$files
+                Version=[string]$approved.version
+                SourceRef=$sourceRef
+                MinecraftVersion=$minecraftVersion
+                FabricProfile=$fabricProfile
+                ProfileUrl=$profileUrl
+                ContentFolder=$contentFolder
+            }
         } catch {
             $lastError=$_.Exception.Message
-            if($attempt -lt 3){Start-Sleep -Seconds ([Math]::Min(2*$attempt,5))}
+            if($attempt -lt 3){ Start-Sleep -Seconds ([Math]::Min(2*$attempt,5)) }
         }
     }
     throw "Goedgekeurde GitHub-modpackrelease kon niet worden geladen: $lastError"
 }
-
-$syncStarted = $false
 
 function Test-GitHubOfflineError($Exception) {
     $e = $Exception
