@@ -2,6 +2,7 @@ name: Update HVMC 26.3 mods from Modrinth
 on:
   push:
     branches:
+      - main
       - feature/versioned-modpack-channels
     paths:
       - scripts/update-hvmc-26.3-mods.py
@@ -21,7 +22,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: feature/versioned-modpack-channels
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
