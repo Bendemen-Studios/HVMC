@@ -143,7 +143,7 @@ async function selectGithubRelease(index){
     }else{
       await api('/v1/admin/releases',{method:'POST',body:JSON.stringify({channel:item.channel,version,sourceRef:item.sourceRef,contentFolder:item.contentFolder,notes:item.notes||''})});
       data=await api('/v1/admin/releases');
-      existing=(data.releases||[]).find(x=>x.channel===item.channel&&x.version===version&&x.sourceRef===item.sourceRef);
+      existing=(data.releases||[]).find(x=>x.channel===item.channel&&x.version===version&&x.sourceRef===item.sourceRef&&(!item.contentFolder||x.contentFolder===item.contentFolder));
       if(!existing)throw Error('Versie is aangemaakt maar kon niet worden teruggevonden om actief te maken.');
       await api('/v1/admin/releases/'+existing.id+'/publish',{method:'POST',body:'{}'});
     }
