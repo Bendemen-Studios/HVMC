@@ -142,10 +142,49 @@ public final class HvmcContentSync {
         writeAtomic(manifestFile, manifest.toString().getBytes(StandardCharsets.UTF_8));
         File fabricProfile = new File(minecraftRoot, "versions/" + fabricProfileId + "/" + fabricProfileId + ".json");
         if (!fabricProfile.isFile()) {
-            throw new IllegalStateException("De goedgekeurde Fabric/Minecraft-installatie ontbreekt in de HVMC-contentrelease: " + fabricProfileId);
+            installFabricProfile(fabricProfile, fabricProfileId, minecraftVersion);
         }
         Log.i("HVMC", "Centrale modpackrelease " + version + " voor Minecraft " + minecraftVersion + " is gecontroleerd en gesynchroniseerd.");
         return fabricProfileId;
+    }
+
+    private static void installFabricProfile(File destination, String profileId, String minecraftVersion) throws Exception {
+        String prefix = "fabric-loader-";
+        String suffix = "-" + minecraftVersion;
+        if (!profileId.startsWith(prefix) || !profileId.endsWith(suffix)) {
+            throw new IllegalStateException("Ongeldige Fabric-profielnaam: " + profileId);
+        }
+        String loaderVersion = profileId.substring(prefix.length(), profileId.length() - suffix.length());
+        if (loaderVersion.isEmpty()) throw new IllegalStateException("Fabric Loader-versie ontbreekt.");
+        String address = "https://meta.fabricmc.net/v2/versions/loader/"
+                + java.net.URLEncoder.encode(minecraftVersion, "UTF-8") + "/"
+                + java.net.URLEncoder.encode(loaderVersion, "UTF-8") + "/profile/json";
+        HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+        connection.setConnectTimeout(CONNECT_TIMEOUT);
+        connection.setReadTimeout(READ_TIMEOUT);
+        connection.setRequestProperty("Accept", "application/json");
+        try {
+            int status = connection.getResponseCode();
+            InputStream stream = status >= 200 && status < 300 ? connection.getInputStream() : connection.getErrorStream();
+            byte[] bytes = readAll(stream);
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("Fabric Meta gaf HTTP " + status + " terug bij het ophalen van het profiel.");
+            }
+            JSONObject profile = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            if (!profileId.equals(profile.optString("id")) ||
+                    !minecraftVersion.equals(profile.optString("inheritsFrom")) ||
+                    profile.optString("mainClass").isEmpty() ||
+                    profile.optJSONArray("libraries") == null) {
+                throw new IllegalStateException("Fabric Meta leverde een ongeldig profiel voor Minecraft " + minecraftVersion + ".");
+            }
+            File parent = destination.getParentFile();
+            if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+                throw new IllegalStateException("Fabric-profielmap kan niet worden aangemaakt.");
+            }
+            writeAtomic(destination, bytes);
+        } finally {
+            connection.disconnect();
+        }
     }
 
     private static JSONObject getJson(String address) throws Exception {
