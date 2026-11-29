@@ -264,7 +264,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     if (!['pending','superseded'].includes(candidate.status))
       return res.status(409).json({ error: 'Deze release kan niet worden gepubliceerd.' });
     try {
-      await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref });
+      await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref, contentFolder: candidate.content_folder || undefined });
       if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref,candidate.content_folder); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=?,content_folder=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,metadata.contentFolder,id); }
     } catch (error) {
       return res.status(409).json({ error: 'Publicatie geblokkeerd: ' + (error.message || 'validatie mislukt.') });
