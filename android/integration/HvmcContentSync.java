@@ -52,6 +52,8 @@ public final class HvmcContentSync {
         String sourceRef = required(approved, "sourceRef");
         String minecraftVersion = required(approved, "minecraftVersion");
         String fabricProfileId = required(approved, "fabricProfile");
+        String contentFolder = required(approved, "contentFolder");
+        if (!contentFolder.matches("^(26\\.2|26\\.3|experimental)$")) throw new IllegalStateException("Ongeldig HVMC-contentkanaal.");
         if (!fabricProfileId.startsWith("fabric-loader-") || !fabricProfileId.endsWith("-" + minecraftVersion)) {
             throw new IllegalStateException("De goedgekeurde Fabric-versie komt niet overeen met de Minecraft-versie uit de modlijst.");
         }
@@ -61,10 +63,22 @@ public final class HvmcContentSync {
 
         String indexUrl = "https://raw.githubusercontent.com/" + REPO + "/" + sourceRef + "/content-index.json";
         JSONObject index = getJson(indexUrl);
-        JSONArray files = index.optJSONArray("files");
-        if (files == null || files.length() == 0) {
+        JSONArray allFiles = index.optJSONArray("files");
+        if (allFiles == null || allFiles.length() == 0) {
             throw new IllegalStateException("De goedgekeurde HVMC content-index is leeg.");
         }
+        String prefix = "content/" + contentFolder + "/";
+        JSONArray files = new JSONArray();
+        for (int i = 0; i < allFiles.length(); i++) {
+            JSONObject original = allFiles.getJSONObject(i);
+            String remotePath = required(original, "path");
+            if (!remotePath.startsWith(prefix)) continue;
+            JSONObject selected = new JSONObject(original.toString());
+            selected.put("path", "content/" + remotePath.substring(prefix.length()));
+            selected.put("remotePath", remotePath);
+            files.put(selected);
+        }
+        if (files.length() == 0) throw new IllegalStateException("Het gekozen HVMC-contentkanaal bevat geen bestanden.");
 
         File stateDir = new File(minecraftRoot, ".hvmc");
         if (!stateDir.exists() && !stateDir.mkdirs()) throw new IllegalStateException("HVMC-statusmap kan niet worden aangemaakt.");
@@ -95,7 +109,8 @@ public final class HvmcContentSync {
                 mustDownload = !verifyGitBlob(destination, sha);
             }
             if (mustDownload) {
-                String download = "https://raw.githubusercontent.com/" + REPO + "/" + sourceRef + "/" + sourcePath;
+                String remotePath = entry.optString("remotePath", sourcePath);
+                String download = "https://raw.githubusercontent.com/" + REPO + "/" + sourceRef + "/" + remotePath;
                 downloadVerified(download, destination, sha);
             }
         }
