@@ -131,7 +131,187 @@ function Get-RemoteContentIndex {
             })
             if($files.Count -eq 0){throw "Het goedgekeurde contentkanaal $contentFolder bevat geen bestanden."}
             $profilePath="content/$contentFolder/versions/$fabricProfile/$fabricProfile.json"
-            if(-not ($files | Where-Object { $_.sourcePath -eq $profilePath })){throw "Fabric-profiel ontbreekt in contentkanaal $contentFolder - $profilePath"}
+            $indexedProfile = [bool]($files | Where-Object { $_.sourcePath -eq $profilePath })
+            $profileUrl = $null
+            if (-not $indexedProfile) {
+                # New Minecraft releases can be approved before the profile JSON
+                # is mirrored into the HVMC content repository. Fetch the exact
+                # official profile for the approved Fabric Loader instead.
+                $loaderMatch = [regex]::Match($fabricProfile, '^fabric-loader-(.+)-' + [regex]::Escape($minecraftVersion) + '
+        } catch {
+            $lastError=$_.Exception.Message
+            if($attempt -lt 3){Start-Sleep -Seconds ([Math]::Min(2*$attempt,5))}
+        }
+    }
+    throw "Goedgekeurde GitHub-modpackrelease kon niet worden geladen: $lastError"
+}
+
+$syncStarted = $false
+
+function Test-GitHubOfflineError($Exception) {
+    $e = $Exception
+    while ($null -ne $e) {
+        if ($e -is [System.Net.WebException]) {
+            $response = $e.Response
+            if ($null -eq $response) { return $true }
+            try {
+                $status = [int]$response.StatusCode
+                return ($status -eq 408 -or $status -eq 429 -or $status -ge 500)
+            } catch {
+                return $true
+            }
+        }
+        if ($e -is [System.TimeoutException]) { return $true }
+        $e = $e.InnerException
+    }
+    return $false
+}
+
+try {
+    Log 'HVMC School Launcher updater gestart.'
+    Log 'HVMC zoekt de centraal goedgekeurde modpackrelease op.'
+
+    $state=ReadJson $StatePath
+    if($ForceRedownload){
+        Log 'Handmatige herdownload aangevraagd. Bestaande HVMC-manifest wordt genegeerd.'
+        $state=$null
+        $oldManifest=$null
+    }
+    $installedVersion=if($state){[string]$state.installedVersion}else{''}
+    $oldManifest=ReadJson $ManifestPath
+    $oldEntries=@{}
+    if($oldManifest -and $oldManifest.files){foreach($entry in @($oldManifest.files)){$oldEntries[[string]$entry.path]=[string]$entry.sha}}
+
+    # First compare the Git tree SHA. If the remote content tree has not changed
+    # since the last successful sync, skip the expensive recursive tree/hash pass.
+    $remoteIndex=Get-RemoteContentIndex
+    $remoteVersion=[string]$remoteIndex.Version
+    $McVersion=[string]$remoteIndex.MinecraftVersion
+    $FabricProfile=[string]$remoteIndex.FabricProfile
+    $FabricLoader=([regex]::Match($FabricProfile, '^fabric-loader-(.+)-' + [regex]::Escape($McVersion) + '$')).Groups[1].Value
+    if([string]::IsNullOrWhiteSpace($FabricLoader)){throw 'Fabric-loader-versie kon niet uit het goedgekeurde profiel worden gelezen.'}
+    $fabricJson=Join-Path $MinecraftDir "versions\$FabricProfile\$FabricProfile.json"
+    $remoteTreeSha=[string]$remoteIndex.TreeSha
+    Log "Goedgekeurde modpack: $remoteVersion / kanaal $($remoteIndex.ContentFolder) / Minecraft $McVersion / Fabric $FabricLoader"
+    $remoteFiles=@($remoteIndex.Files)
+    if($remoteFiles.Count -eq 0){throw 'Geen HVMC content gevonden in content/. Upload de volledige Fabric-runtime onder content/ voordat deze launcher wordt gebruikt.'}
+
+    # From this point onward we have a valid GitHub content index. If GitHub
+    # disappears during the actual sync, do NOT allow Minecraft to start with
+    # partially updated content.
+    $syncStarted = $true
+
+    $missingLocal=@($oldEntries.Keys | Where-Object {
+        -not (Test-Path -LiteralPath (Join-Path $MinecraftDir (Safe $_)))
+    })
+    # Reuse the fast path only while the last full local integrity scan is
+    # recent. A matching remote tree does not prove that local files are intact.
+    $lastIntegrityCheck = [DateTime]::MinValue
+    if ($state -and $state.lastIntegrityCheck) {
+        try { $lastIntegrityCheck = [DateTime]::Parse([string]$state.lastIntegrityCheck).ToUniversalTime() } catch {}
+    }
+    $integrityCheckDue = ((Get-Date).ToUniversalTime() - $lastIntegrityCheck).TotalHours -ge 24
+    $fastPath=(
+        -not $integrityCheckDue -and
+        -not [string]::IsNullOrWhiteSpace([string]$state.remoteTreeSha) -and
+        [string]$state.contentFolder -eq [string]$remoteIndex.ContentFolder -and
+        [string]$state.remoteTreeSha -eq $remoteTreeSha -and
+        $oldEntries.Count -gt 0 -and
+        $missingLocal.Count -eq 0 -and
+        (Test-Path -LiteralPath $fabricJson)
+    )
+
+    if($fastPath){
+        Log "Geen contentwijzigingen gevonden. Snelle sync: bestaande HVMC-content wordt hergebruikt."
+        SaveJson ([pscustomobject]@{
+            installedVersion=$remoteVersion
+            minecraftVersion=$McVersion
+            fabricProfile=$FabricProfile
+            contentFolder=$remoteIndex.ContentFolder
+            remoteTreeSha=$remoteTreeSha
+            lastIntegrityCheck=[string]$state.lastIntegrityCheck
+            updated=(Get-Date).ToUniversalTime().ToString('o')
+        }) $StatePath
+        Log "HVMC content synchronisatie overgeslagen; alles is al actueel."
+        exit 0
+    }
+
+    Log "Nieuwe of gewijzigde HVMC-content gevonden. Bestanden controleren..."
+    $newManifest=@{}
+    $downloadQueue=@()
+
+    foreach($file in $remoteFiles){
+        $relative=Safe ([string]$file.path).Substring(8)
+        $destination=Join-Path $MinecraftDir $relative
+        $expectedSha=[string]$file.sha
+
+        # Verify the actual local bytes during each scheduled integrity scan.
+        # The old manifest records what was installed; it is not proof that the
+        # file has not since been modified or corrupted.
+        if(-not(Test-Path -LiteralPath $destination) -or -not(Test-GitBlobSha $destination $expectedSha)){
+            $downloadQueue += [pscustomobject]@{path=[string]$file.path;relative=$relative;destination=$destination;download=[string]$file.download;sha=$expectedSha}
+        }
+        $newManifest[$relative]=$expectedSha
+    }
+
+    if($downloadQueue.Count -gt 0){
+        Log "Te downloaden bestanden: $($downloadQueue.Count)."
+        DownloadBatch $downloadQueue 6
+    } else {
+        Log "Alle bestaande bestanden komen overeen met de HVMC-manifestgegevens."
+    }
+
+    # The Fabric profile may be supplied by the HVMC index (older releases)
+    # or by the official Fabric Meta API (new releases such as Minecraft 26.3).
+    if (-not (Test-Path -LiteralPath $fabricJson)) {
+        if ([string]::IsNullOrWhiteSpace([string]$remoteIndex.ProfileUrl)) {
+            throw "Fabric-profiel ontbreekt en er is geen officiële download-URL beschikbaar: $FabricProfile"
+        }
+        $profileDirectory = Split-Path -Parent $fabricJson
+        New-Item -ItemType Directory -Force -Path $profileDirectory | Out-Null
+        $profileTemp = "$fabricJson.download"
+        try {
+            Log "Officieel Fabric-profiel downloaden: $FabricProfile"
+            Invoke-WebRequest -Uri ([string]$remoteIndex.ProfileUrl) -OutFile $profileTemp -Headers (Get-GitHubHeaders) -UseBasicParsing -TimeoutSec 60
+            $profile = Get-Content -LiteralPath $profileTemp -Raw | ConvertFrom-Json
+            if ([string]$profile.id -ne $FabricProfile) { throw "Fabric Meta retourneerde een onverwacht profiel-ID: $([string]$profile.id)" }
+            if ([string]$profile.inheritsFrom -ne $McVersion) { throw "Fabric-profiel hoort bij Minecraft $([string]$profile.inheritsFrom), niet bij $McVersion." }
+            if ([string]::IsNullOrWhiteSpace([string]$profile.mainClass)) { throw 'Fabric-profiel bevat geen mainClass.' }
+            if ($null -eq $profile.libraries -or @($profile.libraries).Count -eq 0) { throw 'Fabric-profiel bevat geen libraries.' }
+            Move-Item -LiteralPath $profileTemp -Destination $fabricJson -Force
+            Log "Officieel Fabric-profiel gevalideerd en geïnstalleerd: $FabricProfile"
+        } catch {
+            Remove-Item -LiteralPath $profileTemp -Force -ErrorAction SilentlyContinue
+            throw "Fabric-profiel kon niet worden gedownload of gevalideerd: $($_.Exception.GetBaseException().Message)"
+        }
+    }
+
+    foreach($oldPath in @($oldEntries.Keys)){if(-not $newManifest.ContainsKey($oldPath)){$obsolete=Join-Path $MinecraftDir (Safe $oldPath);if(Test-Path -LiteralPath $obsolete){Remove-Item -LiteralPath $obsolete -Force}}}
+    $manifestFiles=foreach($key in ($newManifest.Keys|Sort-Object)){[pscustomobject]@{path=$key;sha=$newManifest[$key]}}
+    SaveJson ([pscustomobject]@{version=$remoteVersion;files=@($manifestFiles);updated=(Get-Date).ToUniversalTime().ToString('o')}) $ManifestPath
+    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;minecraftVersion=$McVersion;fabricProfile=$FabricProfile;contentFolder=$remoteIndex.ContentFolder;remoteTreeSha=$remoteTreeSha;lastIntegrityCheck=(Get-Date).ToUniversalTime().ToString('o');updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
+
+    if(-not(Test-Path -LiteralPath $fabricJson)){
+        throw "Gebundelde Fabric-installatie ontbreekt: content/versions/$FabricProfile/$FabricProfile.json"
+    }
+    Log "Gebundelde Fabric $FabricLoader voor Minecraft $McVersion is aanwezig."
+
+    Log "HVMC content + gebundelde Fabric-runtime synchronisatie voltooid."
+    exit 0
+} catch {
+    Log "Updater mislukt: $($_.Exception.Message)"
+    if(-not $syncStarted -and (Test-GitHubOfflineError $_.Exception)){
+        Log 'GitHub is tijdelijk niet bereikbaar. Bestaande lokale HVMC-content mag worden gebruikt.'
+        exit 2
+    }
+    exit 1
+} finally {Log 'HVMC updater afgerond.'}
+)
+                if (-not $loaderMatch.Success) { throw "Fabric-profiel heeft een ongeldige naam: $fabricProfile" }
+                $loaderVersion = $loaderMatch.Groups[1].Value
+                $profileUrl = "https://meta.fabricmc.net/v2/versions/loader/$minecraftVersion/$loaderVersion/profile/json"
+                Log "Fabric-profiel staat niet in de HVMC-index; officieel profiel wordt opgehaald via Fabric Meta: Minecraft $minecraftVersion / Loader $loaderVersion."
+            }
             return [pscustomobject]@{
                 TreeSha=("$([string]$index.treeSha):$contentFolder")
                 Files=$files
@@ -139,6 +319,7 @@ function Get-RemoteContentIndex {
                 SourceRef=$sourceRef
                 MinecraftVersion=$minecraftVersion
                 FabricProfile=$fabricProfile
+                ProfileUrl=$profileUrl
                 ContentFolder=$contentFolder
             }
         } catch {
