@@ -201,7 +201,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v9
         with:
           workflow: build.yml
-          path: ${{ runner.temp }}/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
+          path: ${{ github.workspace }}/.tmp/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
           workflow_conclusion: completed
           repo: AngelAuraMC/angelauramc-openjdk-build
           branch: buildjre8
