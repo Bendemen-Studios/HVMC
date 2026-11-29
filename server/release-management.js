@@ -60,14 +60,14 @@ export function validateReleaseInput(input) {
   if (channel === 'launcher' && !/^\d{1,3}\.\d{1,3}$/.test(version)) throw new Error('Launcherreleases gebruiken major.minor, bijvoorbeeld 3.63.');
   if (channel === 'launcher' && sourceRef !== 'v' + version) throw new Error('De launcherbron moet overeenkomen met de GitHub-tag v' + version + '.');
   if (channel === 'modpack' && !SHA_PATTERN.test(sourceRef)) throw new Error('De modpackbron moet een volledige Git-commit-SHA van 40 tekens zijn.');
-  if (channel === 'modpack' && !['26.2', '26.3', 'experimental'].includes(contentFolder)) throw new Error('Kies contentkanaal 26.2, 26.3 of experimental.');
+  if (channel === 'modpack' && !contentFolder !== '26.2') throw new Error('Kies contentkanaal 26.2, 26.3 of experimental.');
   return { channel, version, sourceRef, notes, ...(contentFolder ? { contentFolder } : {}) };
 }
 export function inferMinecraftVersionFromModList(files, requestedFolder) {
   const mods = files.filter(file => {
     const p = String(file.path || '').split('/');
     return p.length === 4 && p[0] === 'content' &&
-      ['26.2','26.3','experimental'].includes(p[1]) &&
+      p[1] === '26.2' &&
       (!requestedFolder || p[1] === requestedFolder) && p[2] === 'mods' && p[3].toLowerCase().endsWith('.jar');
   });
   const folders = [...new Set(mods.map(file => file.path.split('/')[1]))];
@@ -138,7 +138,7 @@ async function fetchGitHubCandidates(channel, query = '', filters = {}) {
   if (!response.ok) throw new Error('GitHub modpackgeschiedenis kon niet worden opgehaald.');
   const commits = await response.json();
   const matches = commits.filter(c => (!q || [c.sha, c.commit?.message, c.commit?.author?.date].some(v => String(v || '').toLowerCase().includes(q))) &&
-    ((!cutoff && !dateFrom) || matchesDate(c.commit?.author?.date)));
+    ((!cutoff && !dateFrom) || matchesDate(c.commit?.author?.date))).slice(0, 1);
   const items = [];
   for (const commit of matches.slice(0, (q || cutoff || dateFrom) ? 25 : 5)) {
     try {
@@ -147,9 +147,9 @@ async function fetchGitHubCandidates(channel, query = '', filters = {}) {
       const index = await response.json();
       const folders = [...new Set((index.files || []).map(file => {
         const p = String(file.path || '').split('/');
-        return p.length >= 4 && p[0] === 'content' && ['26.2','26.3','experimental'].includes(p[1]) && p[2] === 'mods' ? p[1] : null;
+        return p.length >= 4 && p[0] === 'content' && p[1] === '26.2' && p[2] === 'mods' ? p[1] : null;
       }).filter(Boolean))];
-      for (const folder of folders) {
+      for (const folder of folders.filter(folder => folder === '26.2')) {
         try {
           const metadata = await getModpackMetadata(commit.sha, folder);
           items.push({ channel, version: '', sourceRef: commit.sha, contentFolder: folder, notes: String(commit.commit?.message || '').slice(0, 4000), publishedAt: commit.commit?.author?.date || null, url: commit.html_url, ...metadata });
