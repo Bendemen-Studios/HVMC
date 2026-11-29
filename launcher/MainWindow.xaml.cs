@@ -851,7 +851,7 @@ public partial class MainWindow : Window
         if (remoteVersion < currentVersion)
             WriteLauncherLog($"Goedgekeurde launcher-downgrade geselecteerd: {currentVersion} -> {remoteVersion}.");
 
-        var tag = approvedTag!
+        var tag = approvedTag!;
         const string assetName = "HVMC-windows-x64.exe";
         var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/{assetName}";
 
