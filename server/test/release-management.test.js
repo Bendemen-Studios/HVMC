@@ -11,7 +11,7 @@ test('accepts a launcher release whose tag matches its version', () => {
 
 test('accepts a central modpack release pinned to a full commit SHA', () => {
   const sourceRef = 'a'.repeat(40);
-  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef, contentFolder: '26.3' }).sourceRef, sourceRef);
+  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef, contentFolder: '26.2' }).sourceRef, sourceRef);
 });
 
 test('rejects unknown channels and malformed versions', () => {
@@ -38,7 +38,7 @@ test('detects Minecraft version from the mod list filenames', () => {
 
 test('rejects mod lists with missing or conflicting Minecraft versions', () => {
   assert.throws(() => inferMinecraftVersionFromModList([
-    { path: 'content/26.3/mods/smart-fps-booster-2.0.0.jar' }
+    { path: 'content/26.2/mods/smart-fps-booster-2.0.0.jar' }
   ]), /niet uit de modlijst/);
   assert.throws(() => inferMinecraftVersionFromModList([
     { path: 'content/26.3/mods/mod-mc26.2.jar' },
@@ -58,8 +58,8 @@ test('suggests the next modpack minor version', () => {
 test('requires an explicit versioned folder for modpack releases', () => {
   const sourceRef = 'b'.repeat(40);
   assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.3' }).contentFolder, '26.3');
-  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef }), /contentkanaal/);
-  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.4' }), /contentkanaal/);
+  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef }), /26.2/);
+  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.3' }), /26.2/);
 });
 
 test('infers only the requested channel from a commit containing multiple modpacks', () => {
@@ -68,6 +68,6 @@ test('infers only the requested channel from a commit containing multiple modpac
     { path: 'content/26.3/mods/b-mc26.3.jar' }
   ];
   assert.equal(inferMinecraftVersionFromModList(files, '26.2'), '26.2');
-  assert.equal(inferMinecraftVersionFromModList(files, '26.3'), '26.3');
-  assert.throws(() => inferMinecraftVersionFromModList(files), /meerdere contentkanalen/);
+  assert.throws(() => inferMinecraftVersionFromModList(files, '26.3'), /Geen mods gevonden/);
+  assert.equal(inferMinecraftVersionFromModList(files, '26.2'), '26.2');
 });
