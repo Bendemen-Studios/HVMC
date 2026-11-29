@@ -50,6 +50,7 @@ main{position:relative;max-width:1180px;width:100%;margin:0 auto;padding:34px 20
     </div>
     <div class="row" style="margin-top:10px"><button id="restoreLatestBtn" type="button">Reset naar nieuwste Launcher-versie</button><button id="refreshReleasesBtn" class="secondary">Vernieuwen</button></div>
     <div id="githubReleaseMsg" class="msg">Laatste 5 versies van GitHub verschijnen hier.</div>
+    <div id="githubModpackTabs" class="row release-tabs" role="tablist" aria-label="GitHub modpackversies" style="margin-top:12px"></div>
     <div id="githubReleaseGrid" class="github-grid"></div>
     <div class="row" style="margin-top:18px"><input id="releaseHistorySearch" placeholder="Zoek in releasegeschiedenis…" style="flex:1"><button id="refreshReleasesBtn2" class="secondary">Geschiedenis vernieuwen</button></div>
     <div id="modpackHistoryTabs" class="row release-tabs" role="tablist" aria-label="Modpackversiegeschiedenis" style="margin-top:12px"></div>
@@ -107,6 +108,25 @@ async function loadReleases(){try{
   $('releaseMsg').innerHTML='<span class="ok">Releaseoverzicht bijgewerkt.</span>';
 }catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}}
 
+let selectedGithubModpackFolder='26.3';
+function renderGithubModpackTabs(){
+  const tabs=$('githubModpackTabs');
+  if($('releaseChannel').value!=='modpack'){tabs.innerHTML='';tabs.classList.add('hidden');return}
+  const folders=['26.2','26.3','experimental'];
+  for(const item of githubCandidates){if(item.contentFolder&&!folders.includes(item.contentFolder))folders.push(item.contentFolder)}
+  const available=folders.filter(folder=>githubCandidates.some(item=>item.contentFolder===folder));
+  if(!available.includes(selectedGithubModpackFolder))selectedGithubModpackFolder=available.includes('26.3')?'26.3':(available[0]||'26.3');
+  tabs.innerHTML=available.map(folder=>'<button type="button" role="tab" aria-selected="'+String(folder===selectedGithubModpackFolder)+'" class="release-tab '+(folder===selectedGithubModpackFolder?'active':'secondary')+'" onclick="selectGithubModpackFolder(\\''+esc(folder)+'\\')">'+esc(folder)+'</button>').join('');
+  tabs.classList.toggle('hidden',!available.length);
+}
+function selectGithubModpackFolder(folder){selectedGithubModpackFolder=folder;renderGithubReleaseCards()}
+function renderGithubReleaseCards(){
+  const channel=$('releaseChannel').value;
+  renderGithubModpackTabs();
+  let entries=githubCandidates.map((item,index)=>({item,index})).filter(({item})=>channel!=='modpack'||item.contentFolder===selectedGithubModpackFolder);
+  entries.sort((a,b)=>new Date(b.item.publishedAt||0)-new Date(a.item.publishedAt||0));
+  $('githubReleaseGrid').innerHTML=entries.map(({item:x,index:i},n)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Update #'+(n+1)+' · '+x.contentFolder)+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'"><strong>'+esc(formatReleaseDate(x.publishedAt))+'</strong><br>Bron: '+esc(x.sourceRef)+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen updates gevonden voor deze versie binnen de gekozen filters.</div>';
+}
 async function loadGithubReleases(){
   const channel=$('releaseChannel').value,query=$('githubReleaseSearch').value.trim();
   const age=$('githubAgeFilter').value,dateFrom=$('githubDateFrom').value;
@@ -117,7 +137,7 @@ async function loadGithubReleases(){
     if(dateFrom)params.set('dateFrom',dateFrom);
     const data=await api('/v1/admin/releases/github?'+params.toString());
     githubCandidates=data.items||[];
-    $('githubReleaseGrid').innerHTML=githubCandidates.map((x,i)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Modpack '+(x.contentFolder?x.contentFolder+' · ':'')+(x.version||x.sourceRef.slice(0,8)))+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'">Bron: '+esc(x.sourceRef)+'<br>Datum: '+esc(x.publishedAt||'Onbekend')+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen versies gevonden binnen deze datumfilters.</div>';
+    renderGithubReleaseCards();
     $('githubReleaseMsg').textContent=githubCandidates.length+' GitHub-versies gevonden met de gekozen filters.';
   }catch(e){$('githubReleaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
   finally{$('githubPullBtn').disabled=false}
