@@ -1,6 +1,6 @@
 {
   "version": "generated",
-  "treeSha": "9ce6597ff2211ec90d4658c65f257783897b6c58",
+  "treeSha": "848730cf1472f02e8d2e043d74bd139aaceb5a0a",
   "files": [
     {
       "path": "content/26.2/config/.gitkeep",
@@ -315,6 +315,10 @@
       "sha": "f4c58688a31c24c431fa0751f4ef7dbbe7de8732"
     },
     {
+      "path": "content/26.3/config/.gitkeep",
+      "sha": "37a7e0e2d30587f062a070792d06c8a8d9731e9f"
+    },
+    {
       "path": "content/26.3/config/adaptive-graphics.json",
       "sha": "aa16ed49f3b54a4b52114da2190dfe12a8de9a69"
     },
@@ -336,7 +340,7 @@
     },
     {
       "path": "content/26.3/config/fabric/indigo-renderer.properties",
-      "sha": "b56f34e8685b9b4a07dca1900302340ecade3048"
+      "sha": "de6a168b9a7b5ddc5c9ba357c3d0b7b46c39f34b"
     },
     {
       "path": "content/26.3/config/fancymenu/assets/bg.png",
@@ -364,11 +368,11 @@
     },
     {
       "path": "content/26.3/config/fancymenu/customization/pause_screen_layout.txt",
-      "sha": "7b7bab660470563fea64106fa3c4c7f12cc6e97a"
+      "sha": "1c74ea57c0eb4b897bea5026d2cf9c6db992a94d"
     },
     {
       "path": "content/26.3/config/fancymenu/customization/title_screen_layout.txt",
-      "sha": "6ec91c60d3b987bcdd1c559c8530e6311434fe16"
+      "sha": "7cf38a0f84a8c2ba314efeb59119f192841f7f98"
     },
     {
       "path": "content/26.3/config/fancymenu/customization/universal_layout.txt",
@@ -384,7 +388,7 @@
     },
     {
       "path": "content/26.3/config/fancymenu/options.txt",
-      "sha": "ac0ce45328a40d690ba953d36a7a710a0d5cc3c6"
+      "sha": "1db83c9057f3c8897584abd083eeb1b1beb7d2ea"
     },
     {
       "path": "content/26.3/config/fancymenu/ui_themes/cherry_blossom.json",
@@ -423,6 +427,10 @@
       "sha": "b5ded925448e9f632b40cad0cb479a466efeb832"
     },
     {
+      "path": "content/26.3/config/fancymenu/user_variables.db",
+      "sha": "117143c4ec3657fc8b15056a36586b51f597319a"
+    },
+    {
       "path": "content/26.3/config/ferritecore.mixin.properties",
       "sha": "380714a69042997cd70183f5ad0c0967b8618888"
     },
@@ -444,11 +452,15 @@
     },
     {
       "path": "content/26.3/config/packetfixer.properties",
-      "sha": "f622c0144d703bd5e6e044f54d7cbb40f528c75b"
+      "sha": "fdcb90e28fbcc7b364fa2af3d7cc9f526b8b1cb8"
     },
     {
       "path": "content/26.3/config/quick-pack.json",
       "sha": "1e3c2856c20f08c280042251af15dcec47fb1de5"
+    },
+    {
+      "path": "content/26.3/config/smartfpsbooster.json",
+      "sha": "6f56ca8b1f183ef95ff2c0a1d9864ff1ab6973f9"
     },
     {
       "path": "content/26.3/config/sodium-extra-options.json",
