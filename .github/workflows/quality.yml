@@ -1,3 +1,4 @@
+# Manual CI retrigger: verify repository Actions execution after settings review.
 name: HVMC Quality Checks
 
 on:
