@@ -43,13 +43,13 @@ main{position:relative;max-width:1180px;width:100%;margin:0 auto;padding:34px 20
     </div>
     <select id="releaseChannel" class="hidden" aria-hidden="true" tabindex="-1"><option value="launcher">HVMC Launcher</option><option value="modpack">Centrale modpack</option></select>
     <div class="row" style="margin-top:14px">
-      <input id="githubReleaseSearch" placeholder="Zoek versie, tag of changelog…" style="flex:2">
+      <input id="githubReleaseSearch" placeholder="Zoek GitHub-map, Minecraft-versie of changelog…" style="flex:2">
       <select id="githubAgeFilter" aria-label="Minimumleeftijd" style="flex:1"><option value="">Alle leeftijden</option><option value="1">Minstens 1 dag oud</option><option value="7">Minstens 1 week oud</option><option value="30">Minstens 1 maand oud</option></select>
       <input id="githubDateFrom" type="date" aria-label="Vanaf datum" title="Toon versies vanaf deze datum" style="flex:1">
       <button id="githubPullBtn" class="secondary">Zoeken</button>
     </div>
     <div class="row" style="margin-top:10px"><button id="restoreLatestBtn" type="button">Reset naar nieuwste Launcher-versie</button><button id="refreshReleasesBtn" class="secondary">Vernieuwen</button></div>
-    <div id="githubReleaseMsg" class="msg">Laatste 5 versies van GitHub verschijnen hier.</div>
+    <div id="githubReleaseMsg" class="msg">Kies een map uit content/ op de GitHub-hoofdbranch.</div>
     <div id="githubModpackTabs" class="row release-tabs" role="tablist" aria-label="GitHub modpackversies" style="margin-top:12px"></div>
     <div id="githubReleaseGrid" class="github-grid"></div>
     <div class="row" style="margin-top:18px"><input id="releaseHistorySearch" placeholder="Zoek in releasegeschiedenis…" style="flex:1"><button id="refreshReleasesBtn2" class="secondary">Geschiedenis vernieuwen</button></div>
@@ -125,7 +125,7 @@ function renderGithubReleaseCards(){
   renderGithubModpackTabs();
   let entries=githubCandidates.map((item,index)=>({item,index})).filter(({item})=>channel!=='modpack'||item.contentFolder===selectedGithubModpackFolder);
   entries.sort((a,b)=>new Date(b.item.publishedAt||0)-new Date(a.item.publishedAt||0));
-  $('githubReleaseGrid').innerHTML=entries.map(({item:x,index:i},n)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Update #'+(n+1)+' · '+x.contentFolder)+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'"><strong>'+esc(formatReleaseDate(x.publishedAt))+'</strong><br>Bron: '+esc(x.sourceRef)+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen updates gevonden voor deze versie binnen de gekozen filters.</div>';
+  $('githubReleaseGrid').innerHTML=entries.map(({item:x,index:i},n)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Map content/'+x.contentFolder)+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'"><strong>'+esc(formatReleaseDate(x.publishedAt))+'</strong><br>Bron: '+esc(x.sourceRef)+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen geschikte GitHub-mappen gevonden binnen de gekozen filters.</div>';
 }
 async function loadGithubReleases(){
   const channel=$('releaseChannel').value,query=$('githubReleaseSearch').value.trim();
@@ -167,7 +167,7 @@ async function restoreLatestVersion(){
     if(!githubCandidates.length)throw Error('Geen geschikte GitHub-versie gevonden.');
     const latest=githubCandidates[0];
     if(latest.channel!==channel)throw Error('De opgehaalde versie hoort bij een ander updatekanaal.');
-    const label=channel==='launcher'?'Launcher v'+latest.version:'modpack commit '+latest.sourceRef.slice(0,8);
+    const label=channel==='launcher'?'Launcher v'+latest.version:'GitHub-map content/'+latest.contentFolder;
     if(!confirm('Alleen '+(channel==='launcher'?'de HVMC Launcher':'de centrale modpack')+' resetten naar de nieuwste beschikbare versie ('+label+')? Andere componenten blijven ongewijzigd. Clients krijgen deze versie daarna aangeboden.'))return;
     await selectGithubRelease(0);
   }catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
