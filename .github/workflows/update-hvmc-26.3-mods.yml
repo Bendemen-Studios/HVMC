@@ -1,0 +1,38 @@
+name: Update HVMC 26.3 mods from Modrinth
+on:
+  push:
+    branches:
+      - main
+      - feature/versioned-modpack-channels
+    paths:
+      - scripts/update-hvmc-26.3-mods.py
+      - scripts/update-hvmc-26.3-fabric.py
+  workflow_dispatch:
+    inputs:
+      confirm_update:
+        description: "Bevestig dat de HVMC 26.3-mods nu bijgewerkt mogen worden"
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: write
+jobs:
+  update:
+    if: (github.event_name == 'workflow_dispatch' && inputs.confirm_update == true) || (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[update-mods]'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Generate Fabric 26.3 runtime
+        run: python scripts/update-hvmc-26.3-fabric.py
+      - name: Download stable Fabric 26.3 builds from Modrinth
+        run: python scripts/update-hvmc-26.3-mods.py
+      - name: Commit updated modpack
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add content/26.3
+          git diff --cached --quiet || git commit -m "Update Minecraft 26.3 Fabric runtime and mods"
+          git push
