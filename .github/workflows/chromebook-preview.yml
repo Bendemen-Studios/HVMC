@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
-      AMETHYST_DIR: ${{ runner.temp }}/hvmc-amethyst-android
+      AMETHYST_DIR: ${{ github.workspace }}/.tmp/hvmc-amethyst-android
       OUTPUT_DIR: ${{ github.workspace }}/artifacts/chromebook-preview
     steps:
       - name: Checkout HVMC
