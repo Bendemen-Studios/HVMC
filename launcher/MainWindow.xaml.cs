@@ -1376,9 +1376,10 @@ public partial class MainWindow : Window
 
         if (_contentUpdateFailed)
         {
+            var detail = string.IsNullOrWhiteSpace(message) ? "Geen aanvullende foutdetails beschikbaar." : message;
             var retry = System.Windows.MessageBox.Show(
                 this,
-                "HVMC kon de benodigde bestanden niet bijwerken.\n\nWil je het opnieuw proberen?",
+                "HVMC kon de benodigde bestanden niet bijwerken.\n\nOorzaak:\n" + detail + "\n\nHet volledige logbestand staat hier:\n" + Path.Combine(_root, "bootstrapper.log") + "\n\nWil je het opnieuw proberen?",
                 title,
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Error);
