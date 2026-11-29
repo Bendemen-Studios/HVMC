@@ -122,7 +122,6 @@ jobs:
       - name: Publish and package AppImage
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
           dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
           test -f artifacts/publish/HVMC
           APPDIR="$PWD/artifacts/AppDir"

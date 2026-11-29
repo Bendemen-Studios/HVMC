@@ -11,7 +11,7 @@ test('accepts a launcher release whose tag matches its version', () => {
 
 test('accepts a central modpack release pinned to a full commit SHA', () => {
   const sourceRef = 'a'.repeat(40);
-  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef }).sourceRef, sourceRef);
+  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef, contentFolder: '26.3' }).sourceRef, sourceRef);
 });
 
 test('rejects unknown channels and malformed versions', () => {
@@ -24,25 +24,25 @@ test('rejects launcher tags that do not match the submitted version', () => {
 });
 
 test('rejects modpack refs that are not full commit SHAs', () => {
-  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef: 'main' }));
+  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.4', sourceRef: 'main', contentFolder: '26.3' }));
 });
 
 test('detects Minecraft version from the mod list filenames', () => {
   assert.equal(inferMinecraftVersionFromModList([
-    { path: 'content/mods/sodium-fabric-0.9.2+mc26.2.jar' },
-    { path: 'content/mods/dynamic-fps-minecraft-26.2.0.jar' },
-    { path: 'content/mods/appleskin-fabric-mc26.2-3.0.10.jar' },
-    { path: 'content/config/options.txt' }
+    { path: 'content/26.2/mods/sodium-fabric-0.9.2+mc26.2.jar' },
+    { path: 'content/26.2/mods/dynamic-fps-minecraft-26.2.0.jar' },
+    { path: 'content/26.2/mods/appleskin-fabric-mc26.2-3.0.10.jar' },
+    { path: 'content/26.2/config/options.txt' }
   ]), '26.2');
 });
 
 test('rejects mod lists with missing or conflicting Minecraft versions', () => {
   assert.throws(() => inferMinecraftVersionFromModList([
-    { path: 'content/mods/smart-fps-booster-2.0.0.jar' }
+    { path: 'content/26.3/mods/smart-fps-booster-2.0.0.jar' }
   ]), /niet uit de modlijst/);
   assert.throws(() => inferMinecraftVersionFromModList([
-    { path: 'content/mods/mod-mc26.2.jar' },
-    { path: 'content/mods/mod-mc26.3.jar' }
+    { path: 'content/26.3/mods/mod-mc26.2.jar' },
+    { path: 'content/26.3/mods/mod-mc26.3.jar' }
   ]), /meerdere Minecraft-versies/);
 });
 
@@ -52,4 +52,22 @@ test('suggests the next modpack minor version', () => {
   assert.equal(suggestNextModpackVersion('12.99'), '12.100');
   assert.equal(suggestNextModpackVersion('invalid'), '1.0');
   assert.equal(suggestNextModpackVersion('1.2.3'), '1.0');
+});
+
+
+test('requires an explicit versioned folder for modpack releases', () => {
+  const sourceRef = 'b'.repeat(40);
+  assert.equal(validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.3' }).contentFolder, '26.3');
+  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef }), /contentkanaal/);
+  assert.throws(() => validateReleaseInput({ channel: 'modpack', version: '1.5', sourceRef, contentFolder: '26.4' }), /contentkanaal/);
+});
+
+test('infers only the requested channel from a commit containing multiple modpacks', () => {
+  const files = [
+    { path: 'content/26.2/mods/a-mc26.2.jar' },
+    { path: 'content/26.3/mods/b-mc26.3.jar' }
+  ];
+  assert.equal(inferMinecraftVersionFromModList(files, '26.2'), '26.2');
+  assert.equal(inferMinecraftVersionFromModList(files, '26.3'), '26.3');
+  assert.throws(() => inferMinecraftVersionFromModList(files), /meerdere contentkanalen/);
 });
