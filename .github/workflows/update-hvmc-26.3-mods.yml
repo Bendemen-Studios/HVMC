@@ -1,5 +1,11 @@
 name: Update HVMC 26.3 mods from Modrinth
 on:
+  push:
+    branches:
+      - feature/versioned-modpack-channels
+    paths:
+      - scripts/update-hvmc-26.3-mods.py
+      - .github/workflows/update-hvmc-26.3-mods.yml
   workflow_dispatch:
 permissions:
   contents: write
