@@ -116,7 +116,7 @@ function renderGithubModpackTabs(){
   for(const item of githubCandidates){if(item.contentFolder&&!folders.includes(item.contentFolder))folders.push(item.contentFolder)}
   const available=folders.filter(folder=>githubCandidates.some(item=>item.contentFolder===folder));
   if(!available.includes(selectedGithubModpackFolder))selectedGithubModpackFolder=available.includes('26.3')?'26.3':(available[0]||'26.3');
-  tabs.innerHTML=available.map(folder=>'<button type="button" role="tab" aria-selected="'+String(folder===selectedGithubModpackFolder)+'" class="release-tab '+(folder===selectedGithubModpackFolder?'active':'secondary')+'" onclick="selectGithubModpackFolder(\\''+esc(folder)+'\\')">'+esc(folder)+'</button>').join('');
+  tabs.innerHTML=available.map(folder=>'<button type="button" role="tab" aria-selected="'+String(folder===selectedGithubModpackFolder)+'" class="release-tab '+(folder===selectedGithubModpackFolder?'active':'secondary')+'" onclick="selectGithubModpackFolder(\''+esc(folder)+'\')">'+esc(folder)+'</button>').join('');
   tabs.classList.toggle('hidden',!available.length);
 }
 function selectGithubModpackFolder(folder){selectedGithubModpackFolder=folder;renderGithubReleaseCards()}
