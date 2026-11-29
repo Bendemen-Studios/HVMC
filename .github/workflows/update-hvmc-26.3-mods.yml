@@ -6,6 +6,7 @@ on:
       - feature/versioned-modpack-channels
     paths:
       - scripts/update-hvmc-26.3-mods.py
+      - scripts/update-hvmc-26.3-fabric.py
   workflow_dispatch:
     inputs:
       confirm_update:
@@ -21,16 +22,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Generate Fabric 26.3 runtime
+        run: python scripts/update-hvmc-26.3-fabric.py
       - name: Download stable Fabric 26.3 builds from Modrinth
         run: python scripts/update-hvmc-26.3-mods.py
       - name: Commit updated modpack
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add content/26.3/mods content/26.3/modrinth-lock.json
-          git diff --cached --quiet || git commit -m "Update Minecraft 26.3 Fabric mods from Modrinth"
+          git add content/26.3
+          git diff --cached --quiet || git commit -m "Update Minecraft 26.3 Fabric runtime and mods"
           git push
