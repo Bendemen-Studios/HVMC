@@ -76,7 +76,7 @@ let selectedModpackHistoryFolder='26.3';
 function releaseStatus(status){return ({pending:'WACHT OP GOEDKEURING',published:'LIVE',superseded:'EERDERE VERSIE',rejected:'AFGEKEURD'})[status]||status}
 function formatReleaseDate(value){if(!value)return 'Datum onbekend';const date=new Date(value);if(Number.isNaN(date.getTime()))return String(value);return new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',year:'numeric'}).format(date)}
 function renderModpackHistoryTabs(items){
-  const folders=['26.2','26.3','experimental'];
+  const folders=['26.2'];
   for(const item of items){if(item.contentFolder&&!folders.includes(item.contentFolder))folders.push(item.contentFolder)}
   const available=folders.filter(folder=>items.some(item=>item.contentFolder===folder));
   if(!available.includes(selectedModpackHistoryFolder))selectedModpackHistoryFolder=available.includes('26.3')?'26.3':(available[0]||'26.3');
@@ -112,8 +112,8 @@ let selectedGithubModpackFolder='26.3';
 function renderGithubModpackTabs(){
   const tabs=$('githubModpackTabs');
   if($('releaseChannel').value!=='modpack'){tabs.innerHTML='';tabs.classList.add('hidden');return}
-  const folders=['26.2','26.3','experimental'];
-  for(const item of githubCandidates){if(item.contentFolder&&!folders.includes(item.contentFolder))folders.push(item.contentFolder)}
+  const folders=['26.2'];
+  
   const available=folders.filter(folder=>githubCandidates.some(item=>item.contentFolder===folder));
   if(!available.includes(selectedGithubModpackFolder))selectedGithubModpackFolder=available.includes('26.3')?'26.3':(available[0]||'26.3');
   tabs.innerHTML=available.map(folder=>'<button type="button" role="tab" aria-selected="'+String(folder===selectedGithubModpackFolder)+'" class="release-tab '+(folder===selectedGithubModpackFolder?'active':'secondary')+'" onclick="selectGithubModpackFolder(\''+esc(folder)+'\')">'+esc(folder)+'</button>').join('');
