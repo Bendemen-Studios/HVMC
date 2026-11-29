@@ -38,7 +38,7 @@ public sealed class MinecraftService
             try
             {
                 WriteDownloadLog($"=== Minecraft installatiepoging {attempt}/3 ===");
-                _log.Info($"Minecraft {MinecraftVersion} installatiepoging {attempt}/3.");
+                _log.Info($"Minecraft {minecraftVersion} installatiepoging {attempt}/3.");
                 await launcher.InstallAsync(minecraftVersion, ct);
                 WriteDownloadLog($"InstallAsync poging {attempt}/3 succesvol afgerond.");
                 last = null;
