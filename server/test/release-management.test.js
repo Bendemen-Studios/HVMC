@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReleaseInput, inferMinecraftVersionFromModList, suggestNextModpackVersion } from '../release-management.js';
+import { validateReleaseInput, inferMinecraftVersionFromModList, suggestNextModpackVersion, selectFabricProfile } from '../release-management.js';
 
 test('accepts a launcher release whose tag matches its version', () => {
   assert.deepEqual(
@@ -83,4 +83,22 @@ test('infers Minecraft version from a newly added content folder', () => {
   assert.equal(inferMinecraftVersionFromModList([
     { path: 'content/26.4-preview/mods/example-mc26.4.jar' }
   ], '26.4-preview'), '26.4');
+});
+
+test('resolves a missing Fabric profile from official compatible stable loader metadata', () => {
+  const profile = selectFabricProfile(
+    { indexFiles: [{ path: 'content/26.3/mods/mod-mc26.3.jar' }], contentFolder: '26.3' },
+    '26.3',
+    [
+      { loader: { version: '0.20.1', stable: true } },
+      { loader: { version: '0.19.5', stable: true } }
+    ]
+  );
+  assert.equal(profile, 'fabric-loader-0.20.1-26.3');
+});
+test('keeps an existing indexed Fabric profile when it matches the selected Minecraft version', () => {
+  assert.equal(selectFabricProfile(
+    { indexFiles: [{ path: 'content/26.2/versions/fabric-loader-0.19.3-26.2/fabric-loader-0.19.3-26.2.json' }], contentFolder: '26.2' },
+    '26.2'
+  ), 'fabric-loader-0.19.3-26.2');
 });
