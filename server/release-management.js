@@ -162,8 +162,8 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     if (!release) return res.status(404).json({ error: 'Er is nog geen goedgekeurde versie gepubliceerd.' });
     if (channel === 'modpack' && (!release.minecraftVersion || !release.fabricProfile)) {
       try {
-        const metadata = await getModpackMetadata(release.sourceRef);
-        db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=? WHERE id=?').run(metadata.minecraftVersion, metadata.fabricProfile, release.id);
+        const metadata = await getModpackMetadata(release.sourceRef,release.contentFolder);
+        db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=?,content_folder=? WHERE id=?').run(metadata.minecraftVersion, metadata.fabricProfile, metadata.contentFolder, release.id);
         release.minecraftVersion = metadata.minecraftVersion;
         release.fabricProfile = metadata.fabricProfile;
       } catch (error) {
@@ -235,7 +235,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       return res.status(409).json({ error: 'Deze release kan niet worden gepubliceerd.' });
     try {
       await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref });
-      if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=?,content_folder=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,metadata.contentFolder,id); }
+      if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref,candidate.content_folder); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=?,content_folder=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,metadata.contentFolder,id); }
     } catch (error) {
       return res.status(409).json({ error: 'Publicatie geblokkeerd: ' + (error.message || 'validatie mislukt.') });
     }
