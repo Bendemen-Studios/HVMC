@@ -106,6 +106,9 @@ function Get-RemoteContentIndex {
             $sourceRef=[string]$approved.sourceRef
             $minecraftVersion=[string]$approved.minecraftVersion
             $fabricProfile=[string]$approved.fabricProfile
+            $contentFolder=[string]$approved.contentFolder
+            if([string]::IsNullOrWhiteSpace($contentFolder)){ $contentFolder='26.2' }
+            if($contentFolder -notin @('26.2','26.3','experimental')){ throw "Onbekend modpackkanaal: $contentFolder" }
             if($sourceRef -notmatch '^[a-fA-F0-9]{40}$'){throw 'Goedgekeurde modpackrelease bevat geen geldige commit-SHA.'}
             if([string]::IsNullOrWhiteSpace($minecraftVersion) -or [string]::IsNullOrWhiteSpace($fabricProfile)){throw 'Goedgekeurde modpackrelease mist Minecraft/Fabric metadata.'}
             if($fabricProfile -notmatch ('-' + [regex]::Escape($minecraftVersion) + '$')){throw 'Fabric-profiel komt niet overeen met de Minecraft-versie.'}
@@ -113,24 +116,30 @@ function Get-RemoteContentIndex {
             $response=Invoke-WebRequest -Uri $indexUrl -Headers @{'User-Agent'='HVMC-School-Launcher'} -UseBasicParsing -TimeoutSec 30
             $index=$response.Content | ConvertFrom-Json
             if($null -eq $index.files -or @($index.files).Count -eq 0){throw 'GitHub content-index.json bevat geen bestanden.'}
-            $files=@($index.files | ForEach-Object {
-                $path=[string]$_.path
-                if($path -notlike 'content/*'){throw "Ongeldig content-index pad: $path"}
+            $channelPrefix="content/$contentFolder/"
+            $files=@($index.files | Where-Object { ([string]$_.path).StartsWith($channelPrefix,[StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
+                $sourcePath=[string]$_.path
+                $relative=$sourcePath.Substring($channelPrefix.Length)
+                if([string]::IsNullOrWhiteSpace($relative) -or $relative.Contains('..') -or [IO.Path]::IsPathRooted($relative)){throw "Onveilig content-index pad: $sourcePath"}
+                if([string]$_.sha -notmatch '^[a-fA-F0-9]{40}$'){throw "Ongeldige Git SHA in content-index: $sourcePath"}
                 [pscustomobject]@{
-                    path=$path
+                    path="content/$relative"
+                    sourcePath=$sourcePath
                     sha=[string]$_.sha
-                    download="https://raw.githubusercontent.com/$Repo/$sourceRef/$path"
+                    download="https://raw.githubusercontent.com/$Repo/$sourceRef/$sourcePath"
                 }
             })
-            $profilePath="content/versions/$fabricProfile/$fabricProfile.json"
-            if(-not ($files | Where-Object { $_.path -eq $profilePath })){throw "Fabric-profiel ontbreekt in modpackcontent: $profilePath"}
+            if($files.Count -eq 0){throw "Het goedgekeurde contentkanaal $contentFolder bevat geen bestanden."}
+            $profilePath="content/$contentFolder/versions/$fabricProfile/$fabricProfile.json"
+            if(-not ($files | Where-Object { $_.sourcePath -eq $profilePath })){throw "Fabric-profiel ontbreekt in contentkanaal $contentFolder - $profilePath"}
             return [pscustomobject]@{
-                TreeSha=[string]$index.treeSha
+                TreeSha=("$([string]$index.treeSha):$contentFolder")
                 Files=$files
                 Version=[string]$approved.version
                 SourceRef=$sourceRef
                 MinecraftVersion=$minecraftVersion
                 FabricProfile=$fabricProfile
+                ContentFolder=$contentFolder
             }
         } catch {
             $lastError=$_.Exception.Message
@@ -186,7 +195,7 @@ try {
     if([string]::IsNullOrWhiteSpace($FabricLoader)){throw 'Fabric-loader-versie kon niet uit het goedgekeurde profiel worden gelezen.'}
     $fabricJson=Join-Path $MinecraftDir "versions\$FabricProfile\$FabricProfile.json"
     $remoteTreeSha=[string]$remoteIndex.TreeSha
-    Log "Goedgekeurde modpack: $remoteVersion / Minecraft $McVersion / Fabric $FabricLoader"
+    Log "Goedgekeurde modpack: $remoteVersion / kanaal $($remoteIndex.ContentFolder) / Minecraft $McVersion / Fabric $FabricLoader"
     $remoteFiles=@($remoteIndex.Files)
     if($remoteFiles.Count -eq 0){throw 'Geen HVMC content gevonden in content/. Upload de volledige Fabric-runtime onder content/ voordat deze launcher wordt gebruikt.'}
 
@@ -208,6 +217,7 @@ try {
     $fastPath=(
         -not $integrityCheckDue -and
         -not [string]::IsNullOrWhiteSpace([string]$state.remoteTreeSha) -and
+        [string]$state.contentFolder -eq [string]$remoteIndex.ContentFolder -and
         [string]$state.remoteTreeSha -eq $remoteTreeSha -and
         $oldEntries.Count -gt 0 -and
         $missingLocal.Count -eq 0 -and
@@ -220,6 +230,7 @@ try {
             installedVersion=$remoteVersion
             minecraftVersion=$McVersion
             fabricProfile=$FabricProfile
+            contentFolder=$remoteIndex.ContentFolder
             remoteTreeSha=$remoteTreeSha
             lastIntegrityCheck=[string]$state.lastIntegrityCheck
             updated=(Get-Date).ToUniversalTime().ToString('o')
@@ -256,7 +267,7 @@ try {
     foreach($oldPath in @($oldEntries.Keys)){if(-not $newManifest.ContainsKey($oldPath)){$obsolete=Join-Path $MinecraftDir (Safe $oldPath);if(Test-Path -LiteralPath $obsolete){Remove-Item -LiteralPath $obsolete -Force}}}
     $manifestFiles=foreach($key in ($newManifest.Keys|Sort-Object)){[pscustomobject]@{path=$key;sha=$newManifest[$key]}}
     SaveJson ([pscustomobject]@{version=$remoteVersion;files=@($manifestFiles);updated=(Get-Date).ToUniversalTime().ToString('o')}) $ManifestPath
-    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;minecraftVersion=$McVersion;fabricProfile=$FabricProfile;remoteTreeSha=$remoteTreeSha;lastIntegrityCheck=(Get-Date).ToUniversalTime().ToString('o');updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
+    SaveJson ([pscustomobject]@{installedVersion=$remoteVersion;minecraftVersion=$McVersion;fabricProfile=$FabricProfile;contentFolder=$remoteIndex.ContentFolder;remoteTreeSha=$remoteTreeSha;lastIntegrityCheck=(Get-Date).ToUniversalTime().ToString('o');updated=(Get-Date).ToUniversalTime().ToString('o')}) $StatePath
 
     if(-not(Test-Path -LiteralPath $fabricJson)){
         throw "Gebundelde Fabric-installatie ontbreekt: content/versions/$FabricProfile/$FabricProfile.json"
