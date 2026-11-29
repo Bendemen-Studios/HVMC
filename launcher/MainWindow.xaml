@@ -33,7 +33,7 @@
 
         <StackPanel Grid.Row="3" HorizontalAlignment="Center" Margin="0,25,0,0">
             <TextBlock Text="Bendemen Studios" FontSize="12" Foreground="#9A907D" HorizontalAlignment="Center" />
-            <TextBlock x:Name="VersionText" Text="Versie: v0.0" FontSize="11" Foreground="#AAA18F" HorizontalAlignment="Center" Margin="0,4,0,0" />
+            <TextBlock x:Name="VersionText" Text="Launcher controleren..." FontSize="11" Foreground="#AAA18F" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Width="430" Margin="0,4,0,0" />
         </StackPanel>
 
         <!-- Full-window loading overlay used while checking/updating HVMC. -->
