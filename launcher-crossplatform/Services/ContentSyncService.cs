@@ -99,15 +99,19 @@ public sealed class ContentSyncService
                     ?? throw new InvalidOperationException("Goedgekeurde content-index is ongeldig.");
                 if (index.Files.Count == 0)
                     throw new InvalidOperationException("Goedgekeurde content-index bevat geen bestanden.");
-                if (string.IsNullOrWhiteSpace(approved.MinecraftVersion) || string.IsNullOrWhiteSpace(approved.FabricProfile))
+                if (string.IsNullOrWhiteSpace(approved.MinecraftVersion) || string.IsNullOrWhiteSpace(approved.FabricProfile) || string.IsNullOrWhiteSpace(approved.ContentFolder))
                     throw new InvalidOperationException("De goedgekeurde modpackrelease mist automatisch herkende Minecraft/Fabric-versiegegevens.");
+                var prefix = $"content/{approved.ContentFolder}/";
+                var selectedFiles = index.Files.Where(file => file.Path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    .Select(file => file with { Path = "content/" + file.Path[prefix.Length..], RemotePath = file.Path, SourceRef = approved.SourceRef }).ToList();
+                if (selectedFiles.Count == 0) throw new InvalidOperationException($"Contentkanaal {approved.ContentFolder} bevat geen bestanden.");
                 return index with
                 {
                     Version = approved.Version,
                     MinecraftVersion = approved.MinecraftVersion,
                     FabricProfile = approved.FabricProfile,
                     SourceRef = approved.SourceRef,
-                    Files = index.Files.Select(file => file with { SourceRef = approved.SourceRef }).ToList()
+                    Files = selectedFiles
                 };
             }
             catch (Exception ex)
@@ -156,9 +160,9 @@ public sealed class ContentSyncService
         return string.Join('/',parts);
     }
 
-    private sealed record ApprovedModpackRelease(string Version,string SourceRef,string MinecraftVersion,string FabricProfile);
+    private sealed record ApprovedModpackRelease(string Version,string SourceRef,string MinecraftVersion,string FabricProfile,string ContentFolder);
     private sealed record ContentIndex(string TreeSha,string Version,List<ContentFile> Files,string SourceRef = "",string MinecraftVersion = "26.2",string FabricProfile = "fabric-loader-0.19.3-26.2");
-    private sealed record ContentFile(string Path,string Sha,string SourceRef = ""){public string Download=>$"https://raw.githubusercontent.com/{Repo}/{SourceRef}/{Path}";}
+    private sealed record ContentFile(string Path,string Sha,string SourceRef = "",string RemotePath = ""){public string Download=>$"https://raw.githubusercontent.com/{Repo}/{SourceRef}/{(string.IsNullOrEmpty(RemotePath)?Path:RemotePath)}";}
     private static readonly JsonSerializerOptions JsonOptions=new(){PropertyNameCaseInsensitive=true};
     private static async Task<JsonElement?> ReadJsonAsync(string path,CancellationToken ct)
     {
