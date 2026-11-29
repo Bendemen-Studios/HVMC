@@ -77,9 +77,8 @@ function releaseStatus(status){return ({pending:'WACHT OP GOEDKEURING',published
 function formatReleaseDate(value){if(!value)return 'Datum onbekend';const date=new Date(value);if(Number.isNaN(date.getTime()))return String(value);return new Intl.DateTimeFormat('nl-NL',{day:'numeric',month:'long',year:'numeric'}).format(date)}
 function renderModpackHistoryTabs(items){
   const folders=['26.2'];
-  for(const item of items){if(item.contentFolder&&!folders.includes(item.contentFolder))folders.push(item.contentFolder)}
   const available=folders.filter(folder=>items.some(item=>item.contentFolder===folder));
-  if(!available.includes(selectedModpackHistoryFolder))selectedModpackHistoryFolder=available.includes('26.3')?'26.3':(available[0]||'26.3');
+  selectedModpackHistoryFolder='26.2';
   $('modpackHistoryTabs').innerHTML=available.map(folder=>'<button type="button" role="tab" aria-selected="'+String(folder===selectedModpackHistoryFolder)+'" class="release-tab '+(folder===selectedModpackHistoryFolder?'active':'secondary')+'" onclick="selectModpackHistoryFolder(\''+esc(folder)+'\')">'+esc(folder)+'</button>').join('');
   $('modpackHistoryTabs').classList.toggle('hidden',!available.length);
 }
@@ -115,7 +114,7 @@ function renderGithubModpackTabs(){
   const folders=['26.2'];
   
   const available=folders.filter(folder=>githubCandidates.some(item=>item.contentFolder===folder));
-  if(!available.includes(selectedGithubModpackFolder))selectedGithubModpackFolder=available.includes('26.3')?'26.3':(available[0]||'26.3');
+  selectedGithubModpackFolder='26.2';
   tabs.innerHTML=available.map(folder=>'<button type="button" role="tab" aria-selected="'+String(folder===selectedGithubModpackFolder)+'" class="release-tab '+(folder===selectedGithubModpackFolder?'active':'secondary')+'" onclick="selectGithubModpackFolder(\''+esc(folder)+'\')">'+esc(folder)+'</button>').join('');
   tabs.classList.toggle('hidden',!available.length);
 }
