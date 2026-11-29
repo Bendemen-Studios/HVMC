@@ -10,6 +10,36 @@ const LAUNCHER_ASSETS = [
   'HVMC-SHA256SUMS.txt'
 ];
 
+async function validateGitHubRelease(candidate) {
+  if (candidate.channel === 'launcher') {
+    const response = await fetch('https://api.github.com/repos/' + REPO + '/releases/tags/' + encodeURIComponent(candidate.sourceRef), {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HVMC-Release-Manager' },
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!response.ok) throw new Error('De gekozen launcherrelease bestaat niet op GitHub.');
+    const release = await response.json();
+    if (release.draft || release.prerelease || release.tag_name !== candidate.sourceRef)
+      throw new Error('De GitHub-launcherrelease is geen gepubliceerde stabiele release.');
+    const names = new Set((release.assets || []).map(asset => asset.name));
+    const missing = LAUNCHER_ASSETS.filter(name => !names.has(name));
+    if (missing.length) throw new Error('Launcherrelease mist vereiste bestanden: ' + missing.join(', '));
+    return true;
+  }
+  if (candidate.channel === 'modpack') {
+    const response = await fetch('https://raw.githubusercontent.com/' + REPO + '/' + candidate.sourceRef + '/content-index.json', {
+      signal: AbortSignal.timeout(12000)
+    });
+    if (!response.ok) throw new Error('De gekozen modpackcommit bevat geen content-index.');
+    const index = await response.json();
+    if (!index || typeof index.treeSha !== 'string' || !SHA_PATTERN.test(index.treeSha) || !Array.isArray(index.files) || !index.files.length)
+      throw new Error('De GitHub-content-index is ongeldig.');
+    if (candidate.contentFolder && !index.files.some(file => String(file.path || '').startsWith('content/' + candidate.contentFolder + '/')))
+      throw new Error('De gekozen contentmap ontbreekt in deze GitHub-commit.');
+    return true;
+  }
+  throw new Error('Onbekend GitHub-releasekanaal.');
+}
+
 export function validateReleaseInput(input) {
   const channel = String(input?.channel || '').trim().toLowerCase();
   const version = String(input?.version || '').trim();
