@@ -860,7 +860,11 @@ public partial class MainWindow : Window
         var temp = Path.Combine(_root, $"HVMCLauncher-update-{Guid.NewGuid():N}.exe");
         try
         {
-            using (var dl = await _http.GetAsync(assetUrl, HttpCompletionOption.ResponseHeadersRead))
+            // Large self-contained Windows builds can exceed 190 MB. Use an
+            // explicit download deadline and report progress so a slow network
+            // never looks like a frozen launcher.
+            using (var downloadCts = new CancellationTokenSource(TimeSpan.FromMinutes(10)))
+            using (var dl = await _http.GetAsync(assetUrl, HttpCompletionOption.ResponseHeadersRead, downloadCts.Token))
             {
                 // The release workflow can bump version.txt before GitHub has
                 // finished publishing the matching release. Treat that short
@@ -877,9 +881,35 @@ public partial class MainWindow : Window
                     return false;
                 }
 
-                await using var source = await dl.Content.ReadAsStreamAsync();
-                await using var target = File.Create(temp);
-                await source.CopyToAsync(target);
+                var totalBytes = dl.Content.Headers.ContentLength;
+                long downloadedBytes = 0;
+                var buffer = new byte[1024 * 128];
+                var lastReportedMb = -1L;
+                await using var source = await dl.Content.ReadAsStreamAsync(downloadCts.Token);
+                await using var target = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true);
+                while (true)
+                {
+                    var count = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), downloadCts.Token);
+                    if (count == 0) break;
+                    await target.WriteAsync(buffer.AsMemory(0, count), downloadCts.Token);
+                    downloadedBytes += count;
+
+                    var downloadedMb = downloadedBytes / (1024 * 1024);
+                    if (downloadedMb != lastReportedMb)
+                    {
+                        lastReportedMb = downloadedMb;
+                        var downloadedText = downloadedMb.ToString("N0");
+                        var totalText = totalBytes.HasValue
+                            ? (totalBytes.Value / (1024d * 1024d)).ToString("N0")
+                            : "?";
+                        SetStatus($"HVMC {tag} downloaden... {downloadedText} / {totalText} MB");
+                        if (downloadedMb % 10 == 0)
+                            WriteLauncherLog($"HVMC {tag} downloadvoortgang: {downloadedText} / {totalText} MB.");
+                    }
+                }
+                await target.FlushAsync(downloadCts.Token);
+                if (totalBytes.HasValue && downloadedBytes != totalBytes.Value)
+                    throw new InvalidOperationException($"Download onvolledig: {downloadedBytes} van {totalBytes.Value} bytes ontvangen.");
             }
 
             var downloaded = new FileInfo(temp);
