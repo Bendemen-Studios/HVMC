@@ -44,7 +44,33 @@ public partial class App : System.Windows.Application
             if (!string.Equals(currentPath, installedPath, StringComparison.OrdinalIgnoreCase))
             {
                 Directory.CreateDirectory(InstallDir);
-                File.Copy(currentPath, InstalledExe, true);
+
+                // A user may still start an older downloaded installer/portable
+                // copy instead of the installed Start-menu shortcut. Never let
+                // that stale copy overwrite a newer launcher in LocalAppData:
+                // doing so causes the launcher to appear to downgrade on every
+                // subsequent start after a successful self-update.
+                var shouldCopyBootstrap = !File.Exists(InstalledExe);
+                if (!shouldCopyBootstrap)
+                {
+                    try
+                    {
+                        var sourceVersion = System.Reflection.AssemblyName.GetAssemblyName(currentPath).Version;
+                        var installedVersion = System.Reflection.AssemblyName.GetAssemblyName(InstalledExe).Version;
+                        shouldCopyBootstrap = sourceVersion is not null &&
+                            (installedVersion is null || sourceVersion > installedVersion);
+                    }
+                    catch
+                    {
+                        // If either executable cannot be inspected, preserve
+                        // the existing installed copy rather than risk downgrade.
+                        shouldCopyBootstrap = false;
+                    }
+                }
+
+                if (shouldCopyBootstrap)
+                    File.Copy(currentPath, InstalledExe, true);
+
                 RegisterWindowsApp();
                 CreateShortcuts();
 
