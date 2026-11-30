@@ -115,15 +115,25 @@ jobs:
           git -C "$AMETHYST_DIR" checkout --detach 9423d6054115767b56de7ed0b83ed18fc1eba3c2
           git -C "$AMETHYST_DIR" submodule sync --recursive
           git -C "$AMETHYST_DIR" submodule update --init --recursive
-      - name: Download upstream multi-architecture Java 8 component
-        uses: dawidd6/action-download-artifact@v9
-        with:
-          workflow: build.yml
-          path: ${{ github.workspace }}/.tmp/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
-          workflow_conclusion: completed
-          repo: AngelAuraMC/angelauramc-openjdk-build
-          branch: buildjre8
-          name: jre8-pojav
+      - name: Download pinned upstream Java 8 runtimes
+        shell: bash
+        run: |
+          set -euo pipefail
+          JRE_DIR="$AMETHYST_DIR/app_pojavlauncher/src/main/assets/components/jre"
+          mkdir -p "$JRE_DIR"
+          BASE_URL="https://github.com/AngelAuraMC/angelauramc-openjdk-build/releases/download/download_jre8"
+          declare -A CHECKSUMS=(
+            ["jre8-android-arm.tar.xz"]="9dbee3b09af5f170e2ed9dd596bc81d0e573c88f8bf760c59c8fadbb9073d1e"
+            ["jre8-android-arm64.tar.xz"]="9a59124d9791957d55c68be664ab76831f336cf2e1e1cd4414220c6fdbf0e06d"
+            ["jre8-android-x86.tar.xz"]="b96ce49fab52b28688dccc1a7d85dfc6d0f4048636aac826e1967524b28f75af"
+            ["jre8-android-x86_64.tar.xz"]="b1fbcef4965c17925894febe8216d089c6dd47b37950b5f945a89616443c1d0e"
+          )
+          for asset in "${!CHECKSUMS[@]}"; do
+            echo "Downloading $asset"
+            curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 \
+              "$BASE_URL/$asset" -o "$JRE_DIR/$asset"
+            echo "${CHECKSUMS[$asset]}  $JRE_DIR/$asset" | sha256sum --check -
+          done
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
