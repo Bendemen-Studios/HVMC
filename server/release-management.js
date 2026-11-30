@@ -3,13 +3,11 @@ const CHANNELS = new Set(['launcher', 'modpack']);
 const VERSION_PATTERN = /^\d{1,3}\.\d{1,3}(?:\.\d{1,3})?$/;
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 const CONTENT_FOLDER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
-const LAUNCHER_ASSETS = [
-  'HVMC-windows-x64.exe',
-  'HVMC-macos-intel.dmg',
-  'HVMC-macos-apple-silicon.dmg',
-  'HVMC-linux-x86_64.AppImage',
-  'HVMC-SHA256SUMS.txt'
-];
+// The Windows launcher is the only currently required asset for the
+// School Launcher release channel. Other platform builds and checksums are
+// optional until the release workflow publishes them consistently.
+const REQUIRED_LAUNCHER_ASSETS = ['HVMC.exe'];
+const OPTIONAL_LAUNCHER_ASSETS = ['HVMC-Setup.exe', 'HVMC-SHA256SUMS.txt'];
 
 export function suggestNextModpackVersion(currentVersion) {
   const match = String(currentVersion || '').trim().match(/^(\d{1,3})\.(\d{1,3})$/);
@@ -31,8 +29,8 @@ async function validateGitHubRelease(candidate) {
     if (release.draft || release.prerelease || release.tag_name !== candidate.sourceRef)
       throw new Error('De GitHub-launcherrelease is geen gepubliceerde stabiele release.');
     const names = new Set((release.assets || []).map(asset => asset.name));
-    const missing = LAUNCHER_ASSETS.filter(name => !names.has(name));
-    if (missing.length) throw new Error('Launcherrelease mist vereiste bestanden: ' + missing.join(', '));
+    const missing = REQUIRED_LAUNCHER_ASSETS.filter(name => !names.has(name));
+    if (missing.length) throw new Error('Launcherrelease mist het vereiste Windows-bestand: ' + missing.join(', '));
     return true;
   }
   if (candidate.channel === 'modpack') {
