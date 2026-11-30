@@ -130,7 +130,7 @@ jobs:
             digest="$(jq -er --arg name "$asset" '.assets[] | select(.name == $name) | .digest | select(startswith("sha256:")) | sub("^sha256:"; "")' "$RELEASE_JSON")"
             echo "Downloading and verifying $asset"
             curl --fail --location --retry 5 --retry-all-errors --retry-delay 2 "$url" -o "$JRE_DIR/$asset"
-            printf '%s  %s\\n' "$digest" "$JRE_DIR/$asset" | sha256sum --check -
+            printf '%s  %s\n' "$digest" "$JRE_DIR/$asset" | sha256sum --check -
           done
           rm -f "$RELEASE_JSON"
       - name: Set up Gradle
