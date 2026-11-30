@@ -923,6 +923,21 @@ public partial class MainWindow : Window
                     throw new InvalidOperationException("De gedownloade Windows-launcher heeft geen geldige EXE-header.");
             }
 
+            // Never install an asset whose embedded version differs from the
+            // centrally pinned release. This prevents downgrade/upgrade loops
+            // when a GitHub tag accidentally points at a stale executable.
+            var downloadedAssemblyVersion = System.Reflection.AssemblyName.GetAssemblyName(temp).Version;
+            if (downloadedAssemblyVersion is null ||
+                downloadedAssemblyVersion.Major != remoteVersion.Major ||
+                downloadedAssemblyVersion.Minor != remoteVersion.Minor)
+            {
+                throw new InvalidOperationException(
+                    $"Release {tag} bevat launcher-versie {downloadedAssemblyVersion?.ToString(3) ?? "onbekend"}. " +
+                    $"De geselecteerde versie is {remoteVersion.Major}.{remoteVersion.Minor}. " +
+                    "De bestaande launcher blijft behouden om een update-/downgradeloop te voorkomen.");
+            }
+
+            WriteLauncherLog($"Geselecteerde release bevestigd: {currentVersion.Major}.{currentVersion.Minor} -> {remoteVersion.Major}.{remoteVersion.Minor}.");
             SetStatus($"HVMC {tag} is gedownload. Launcher wordt stil bijgewerkt...");
             if (_playInProgress)
             {
