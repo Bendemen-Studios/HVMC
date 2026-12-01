@@ -81,6 +81,7 @@ internal static class Program
             var unit = Path.Combine(dir, "hvmc-update-agent.service");
             var quote = ((char)34).ToString();
             File.WriteAllText(unit, $"[Unit]{Environment.NewLine}Description=HVMC background update agent{Environment.NewLine}After=network-online.target{Environment.NewLine}{Environment.NewLine}[Service]{Environment.NewLine}ExecStart={quote}{stable}{quote} --target {quote}{target}{quote}{Environment.NewLine}Restart=always{Environment.NewLine}RestartSec=30{Environment.NewLine}{Environment.NewLine}[Install]{Environment.NewLine}WantedBy=default.target{Environment.NewLine}");
+            Run("systemctl", "--user", "daemon-reload");
             Run("systemctl", "--user", "enable", "--now", "hvmc-update-agent.service");
         }
         Log("Automatische start bij aanmelden ingesteld.");
