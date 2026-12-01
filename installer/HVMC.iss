@@ -34,6 +34,10 @@ RestartApplications=no
 [Files]
 Source: "..\artifacts\HVMCLauncher\HVMC.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
 
+[Registry]
+; Per-user background updater, started automatically at Windows logon.
+Root: HKCU; Subkey: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; ValueType: string; ValueName: "HVMC Update Agent"; ValueData: """{app}\\HVMC.UpdateAgent.exe"" --target ""{app}\\HVMC.exe"""; Flags: uninsdeletevalue
+
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
