@@ -22,7 +22,7 @@ jobs:
       AMETHYST_DIR: ${{ github.workspace }}/.tmp/hvmc-amethyst-android
       OUTPUT_DIR: ${{ github.workspace }}/artifacts/chromebook-release
       BUILD_VARIANT: release
-      HVMC_KEYSTORE_PATH: ${{ runner.temp }}/hvmc-release.jks
+      HVMC_KEYSTORE_PATH: ${{ github.workspace }}/.tmp/hvmc-release.jks
       HVMC_KEYSTORE_PASSWORD: ${{ secrets.HVMC_KEYSTORE_PASSWORD }}
       HVMC_KEY_ALIAS: ${{ secrets.HVMC_KEY_ALIAS }}
     steps:
