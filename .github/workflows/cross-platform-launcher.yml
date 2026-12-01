@@ -128,7 +128,8 @@ jobs:
           name: HVMC-macos-arm64
           path: artifacts/HVMC-macos-arm64.zip
   linux:
-    runs-on: ubuntu-latest
+    # Route Linux builds to the HVMC self-hosted runner on node2.
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -140,8 +141,7 @@ jobs:
       - run: |
           test -f artifacts/linux-x64/HVMC
           chmod +x artifacts/linux-x64/HVMC
-          sudo apt-get update
-          sudo apt-get install -y xvfb
+          command -v xvfb-run >/dev/null 2>&1 || { echo "xvfb-run ontbreekt. Installeer xvfb op de self-hosted runner."; exit 1; }
           set +e
           timeout 15s xvfb-run -a ./artifacts/linux-x64/HVMC > artifacts/linux-x64/runtime-smoke.log 2>&1
           code=$?
