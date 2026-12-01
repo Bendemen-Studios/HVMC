@@ -30,7 +30,7 @@ The launcher client downloads the approved tag and verifies the cross-platform a
 
 - Candidate creation never publishes a release.
 - Publishing revalidates the source before switching the channel's active release.
-- The dashboard shows the latest five GitHub versions per channel. Use the GitHub search field to find older stable launcher releases or earlier commits that changed `content-index.json`, then import the selected source as a pending candidate. The stored release history is searchable as well. The previous published release remains in history as **Eerdere versie**; select **Instellen als huidige versie** to roll back to it. The launcher updater applies the selected older launcher release automatically on the next launcher start.
+- The dashboard shows the latest three versions by default (including the selected modpack folder, such as `26.2`). Use the GitHub search field to find older versions; matching search results show the full result set. Use the GitHub search field to find older stable launcher releases or earlier commits that changed `content-index.json`, then import the selected source as a pending candidate. The stored release history is searchable as well. The previous published release remains in history as **Eerdere versie**; select **Instellen als huidige versie** to roll back to it. The launcher updater applies the selected older launcher release automatically on the next launcher start.
 - Rejected candidates remain in history.
 - If no approved release exists, launcher updates are not downloaded and modpack synchronization does not follow the moving `main` branch.
 - Organization accounts, PCs and permissions remain separate; release channels are global to the shared server.
