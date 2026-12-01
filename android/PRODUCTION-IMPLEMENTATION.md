@@ -52,16 +52,16 @@ Minecraft profile target currently documented by the repository: Minecraft 26.2,
 - Publish APK and SHA-256 checksum as GitHub Release assets only after all release gates pass.
 - Managed Google Play publication is a separate school-admin action; a GitHub asset does not automatically appear in Managed Google Play.
 
-## Release gates
+## Native HVMC home-screen milestone\n\nThe Android build now overlays `HvmcHomeActivity.java` and routes the post-storage-initialization flow to it. This is a native Android screen with HVMC branding, an authorization-status check, a refresh action and an Open Minecraft action. It keeps the existing Amethyst runtime and launch hook. For this milestone the Open Minecraft action opens Amethyst's existing launcher activity; therefore its settings and configuration UI are still accessible. This is not yet the final pupil-locked interface and must not be described as fully kiosk-restricted.\n\nThe build script supports `debug` and `release` variants. The new `.github/workflows/chromebook-release.yml` workflow requires the dedicated repository secrets `HVMC_KEYSTORE_BASE64`, `HVMC_KEYSTORE_PASSWORD`, and `HVMC_KEY_ALIAS`, verifies the APK signature, and uploads an artifact. Managed Google Play publication remains a school/admin upload step; the workflow does not publish to Google Play.\n\n## Release gates
 
-- [ ] HVMC-branded Android UI, icon, application ID and onboarding.
+- [x] Initial native HVMC home screen, icon and application ID.\n- [ ] Replace/hide the upstream Amethyst configuration UI with a pupil-locked HVMC flow.
 - [ ] Keystore-backed device-token storage; no secrets in logs.
 - [ ] Device registration, status, heartbeat and blocked-device handling.
 - [ ] Account lease acquire/heartbeat/release and crash/recovery behaviour.
 - [ ] Verified injection of the leased Minecraft identity into Amethyst.
 - [ ] Approved central modpack sync with integrity checks and safe rollback.
 - [ ] Java 25 runtime provisioning for Minecraft 26.2.
-- [ ] Signed release APK and reproducible build provenance.
+- [ ] Configure the three HVMC signing secrets and produce a signed release APK with reproducible build provenance.
 - [ ] ARM64 Chromebook install + launch + gameplay test.
 - [ ] x86_64 Chromebook install + launch + gameplay test.
 - [ ] Keyboard, mouse/touchpad, fullscreen, renderer, audio, suspend/resume and managed deployment tests.
