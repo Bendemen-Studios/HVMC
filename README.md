@@ -92,8 +92,8 @@ Mail then to info@bendemen.nl
 
 
 **Minecraft Updates**
-- ✅ Minecraft Version 26.2
-- ⭕ Minecraft Version 26.3
+- ✅ Minecraft Version 26.3
+- ⭕ Minecraft Version 26.4
 
 **Site/Pool Server Features**
 - ✅ Minecraft Account Pool
