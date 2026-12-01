@@ -1,4 +1,3 @@
-# Manual CI retrigger: verify repository Actions execution after settings review.
 name: HVMC Quality Checks
 
 "on":
@@ -31,7 +30,6 @@ jobs:
             echo "Checking $file"
             node --check "$file"
           done < <(find server -type f -name '*.js' -print0)
-
 
   server-tests:
     name: Server account-pool tests
@@ -90,7 +88,6 @@ jobs:
             throw 'HVMCUpdater.ps1 contains PowerShell syntax errors.'
           }
           Write-Host 'HVMCUpdater.ps1 syntax is valid.'
-
 
   android-preview:
     name: Chromebook Android preview APK
