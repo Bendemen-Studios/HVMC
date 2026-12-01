@@ -157,9 +157,43 @@ jobs:
           name: HVMC-linux-x86_64.AppImage
           path: HVMC-linux-x86_64.AppImage
 
+
+  linux-arm64:
+    name: Build Linux ARM64 archive
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Resolve release tag
+        id: release
+        shell: bash
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          [[ "$TAG" =~ ^v[0-9]+\\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish Linux ARM64 executable archive
+        shell: bash
+        run: |
+          dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/linux-arm64
+          test -f artifacts/linux-arm64/HVMC
+          chmod +x artifacts/linux-arm64/HVMC
+          tar -C artifacts/linux-arm64 -czf HVMC-linux-aarch64.tar.gz HVMC
+          test -s HVMC-linux-aarch64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HVMC-linux-aarch64.tar.gz
+          path: HVMC-linux-aarch64.tar.gz
+
   publish:
     name: Attach native installers to GitHub release
-    needs: [windows, macos, linux]
+    needs: [windows, macos, linux, linux-arm64]
     runs-on: ubuntu-latest
     steps:
       - name: Resolve release tag
@@ -177,8 +211,8 @@ jobs:
       - name: Prepare checksums
         run: |
           find release-assets -type f -maxdepth 3 -print -exec cp {} . \;
-          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage
-          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage > HVMC-SHA256SUMS.txt
+          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage HVMC-*.tar.gz
+          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage HVMC-*.tar.gz > HVMC-SHA256SUMS.txt
       - name: Upload native downloads
         uses: softprops/action-gh-release@v2
         with:
@@ -188,6 +222,7 @@ jobs:
             HVMC-macos-intel.dmg
             HVMC-macos-apple-silicon.dmg
             HVMC-linux-x86_64.AppImage
+            HVMC-linux-aarch64.tar.gz
             HVMC-SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ github.token }}
