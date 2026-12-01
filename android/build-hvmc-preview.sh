@@ -89,11 +89,37 @@ upstream = Path(sys.argv[2])
 java_root = upstream / "app_pojavlauncher/src/main/java/net/kdt/pojavlaunch"
 java_root.mkdir(parents=True, exist_ok=True)
 
-for name in ("AccountPoolClient.java", "HvmcLaunchSession.java", "HvmcContentSync.java"):
+for name in ("AccountPoolClient.java", "HvmcLaunchSession.java", "HvmcContentSync.java", "HvmcHomeActivity.java"):
     source = repo / "android/integration" / name
     if not source.is_file():
         raise SystemExit(f"Missing HVMC Android integration source: {source}")
     (java_root / name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
+
+# Route the Android app's first screen through the native HVMC home surface.
+test_storage = java_root / "TestStorageActivity.java"
+storage_source = test_storage.read_text(encoding="utf-8")
+old_home = "new Intent(this, LauncherActivity.class)"
+if storage_source.count(old_home) != 1:
+    raise SystemExit("Pinned Amethyst TestStorageActivity flow changed; refusing an unsafe home-screen patch.")
+test_storage.write_text(storage_source.replace(old_home, "new Intent(this, HvmcHomeActivity.class)"), encoding="utf-8")
+
+manifest = upstream / "app_pojavlauncher/src/main/AndroidManifest.xml"
+manifest_source = manifest.read_text(encoding="utf-8")
+launcher_activity = """        <activity
+            android:name=".LauncherActivity"
+            android:label="@string/app_short_name"
+            android:windowSoftInputMode="adjustResize"/>"""
+if manifest_source.count(launcher_activity) != 1:
+    raise SystemExit("Pinned Amethyst LauncherActivity manifest entry changed; refusing an unsafe patch.")
+manifest_source = manifest_source.replace(
+    launcher_activity,
+    launcher_activity + """
+        <activity
+            android:name=".HvmcHomeActivity"
+            android:exported="false"
+            android:label="@string/app_name" />"""
+)
+manifest.write_text(manifest_source, encoding="utf-8")
 
 main_activity = java_root / "MainActivity.java"
 source = main_activity.read_text(encoding="utf-8")
