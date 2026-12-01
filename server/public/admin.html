@@ -150,7 +150,8 @@ function selectGithubModpackFolder(folder){selectedGithubModpackFolder=folder;re
 function renderGithubReleaseCards(){
   const channel=$('releaseChannel').value;
   renderGithubModpackTabs();
-  const searchActive=Boolean(($('githubReleaseSearch').value||'').trim()||$('githubAgeFilter').value||$('githubDateFrom').value);\n  let entries=githubCandidates.map((item,index)=>({item,index})).filter(({item})=>channel!=='modpack'||searchActive||item.contentFolder===selectedGithubModpackFolder);
+  const searchActive=Boolean(($('githubReleaseSearch').value||'').trim()||$('githubAgeFilter').value||$('githubDateFrom').value);
+  let entries=githubCandidates.map((item,index)=>({item,index})).filter(({item})=>channel!=='modpack'||searchActive||item.contentFolder===selectedGithubModpackFolder);
   entries.sort((a,b)=>new Date(b.item.publishedAt||0)-new Date(a.item.publishedAt||0));
 
   if(!searchActive)entries=entries.slice(0,3);
