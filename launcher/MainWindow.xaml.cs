@@ -1030,10 +1030,10 @@ public partial class MainWindow : Window
             "  }",
             "  if (-not $replaced) { throw 'HVMC.exe kon niet binnen 30 seconden worden vervangen.' }",
             "  Remove-Item -LiteralPath $BackupPath -Force -ErrorAction SilentlyContinue",
-            "  Start-Process -FilePath $TargetPath",
+            "  Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory",
             "} catch {",
             "  try { if (-not (Test-Path -LiteralPath $TargetPath) -and (Test-Path -LiteralPath $BackupPath)) { Move-Item -LiteralPath $BackupPath -Destination $TargetPath -Force -ErrorAction SilentlyContinue } } catch {}",
-            "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath } } catch {}",
+            "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory } } catch {},"
             "} finally {",
             "  try { if (Test-Path -LiteralPath $SourcePath) { Remove-Item -LiteralPath $SourcePath -Force -ErrorAction SilentlyContinue } } catch {}",
             "  Start-Sleep -Milliseconds 300",
@@ -1046,7 +1046,8 @@ public partial class MainWindow : Window
             "$SourcePath = " + Ps(downloadedExe) + Environment.NewLine +
             "$TargetPath = " + Ps(currentExe) + Environment.NewLine +
             "$BackupPath = " + Ps(backupPath) + Environment.NewLine +
-            "$ScriptPath = " + Ps(scriptPath) + Environment.NewLine + script,
+            "$ScriptPath = " + Ps(scriptPath) + Environment.NewLine +
+            "$WorkingDirectory = " + Ps(Path.GetDirectoryName(currentExe) ?? AppContext.BaseDirectory) + Environment.NewLine + script,
             new UTF8Encoding(false));
 
         Process.Start(new ProcessStartInfo
