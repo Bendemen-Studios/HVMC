@@ -33,11 +33,11 @@ RestartApplications=no
 
 [Files]
 Source: "..\artifacts\HVMCLauncher\HVMC.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
-Source: "..\\artifacts\\UpdateAgent\\HVMC.UpdateAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\artifacts\UpdateAgent\HVMC.UpdateAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; Per-user background updater, started automatically at Windows logon.
-Root: HKCU; Subkey: "Software\\Microsoft\\Windows\\CurrentVersion\\Run"; ValueType: string; ValueName: "HVMC Update Agent"; ValueData: """{app}\\HVMC.UpdateAgent.exe"" --target ""{app}\\HVMC.exe"""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "HVMC Update Agent"; ValueData: """{app}\HVMC.UpdateAgent.exe"" --target ""{app}\HVMC.exe"""; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
@@ -47,6 +47,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 Name: "desktopicon"; Description: "Maak een snelkoppeling op het bureaublad"; GroupDescription: "Snelkoppelingen:"; Flags: unchecked
 
 [Run]
+Filename: "{app}\HVMC.UpdateAgent.exe"; Parameters: "--target ""{app}\HVMC.exe"""; Flags: runhidden nowait
 Filename: "{app}\{#MyAppExeName}"; Description: "HVMC School Launcher starten"; Flags: nowait postinstall skipifsilent
 
 
