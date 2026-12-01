@@ -142,7 +142,8 @@ jobs:
           APPDIR="$PWD/artifacts/AppDir"
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
           cp artifacts/publish/HVMC "$APPDIR/usr/bin/HVMC"
-          chmod +x "$APPDIR/usr/bin/HVMC"
+          cp artifacts/agent/HVMC.UpdateAgent "$APPDIR/usr/bin/HVMC.UpdateAgent"
+          chmod +x "$APPDIR/usr/bin/HVMC" "$APPDIR/usr/bin/HVMC.UpdateAgent"
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
