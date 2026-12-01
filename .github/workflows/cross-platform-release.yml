@@ -17,9 +17,6 @@ jobs:
   windows:
     name: Build Windows executable
     runs-on: windows-latest
-    env:
-      WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-      WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
     steps:
       - name: Resolve release tag
         id: release
@@ -48,6 +45,8 @@ jobs:
         if: ${{ env.WINDOWS_SIGNING_PFX_BASE64 != '' && env.WINDOWS_SIGNING_PASSWORD != '' }}
         shell: pwsh
         env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
         run: |
           $pfxPath = Join-Path $env:RUNNER_TEMP "hvmc-code-signing.pfx"
           try {
