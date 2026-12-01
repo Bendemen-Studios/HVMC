@@ -127,7 +127,7 @@ if dependency not in build:
     marker = "dependencies {"
     if build.count(marker) != 1:
         raise SystemExit("Pinned Gradle dependencies block changed; refusing unsafe Play update dependency patch.")
-    build = build.replace(marker, marker + "\\n" + dependency, 1)
+    build = build.replace(marker, marker + "\n" + dependency, 1)
     gradle.write_text(build, encoding="utf-8")
 
 # Apply native HVMC launcher icon assets for legacy and adaptive-icon Android versions.
