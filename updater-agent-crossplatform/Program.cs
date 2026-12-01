@@ -170,7 +170,15 @@ internal static class Program
                     var runningPath = Path.GetFullPath(p.MainModule!.FileName!);
                     if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;
                     if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;
+                }
+                catch { return true; }
             }
+        }
+        return false;
+    }
+
+    private static void Apply(string staged, string asset, Version version)
+    {
         }
         return false;
     }
