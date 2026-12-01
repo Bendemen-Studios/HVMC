@@ -1,4 +1,3 @@
-# Manual CI retrigger: verify repository Actions execution after settings review.
 name: HVMC Quality Checks
 
 "on":
@@ -31,7 +30,6 @@ jobs:
             echo "Checking $file"
             node --check "$file"
           done < <(find server -type f -name '*.js' -print0)
-
 
   server-tests:
     name: Server account-pool tests
@@ -91,10 +89,9 @@ jobs:
           }
           Write-Host 'HVMCUpdater.ps1 syntax is valid.'
 
-
   android-preview:
     name: Chromebook Android preview APK
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feature/')
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     env:
@@ -102,6 +99,8 @@ jobs:
       OUTPUT_DIR: ${{ github.workspace }}/artifacts/chromebook-preview
     steps:
       - uses: actions/checkout@v4
+      - name: Validate Android build script
+        run: bash -n android/build-hvmc-preview.sh
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:

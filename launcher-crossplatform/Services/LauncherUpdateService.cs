@@ -27,11 +27,11 @@ public sealed class LauncherUpdateService
     public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
     {
         var currentPath = Environment.ProcessPath;
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64)
         {
             var appImagePath = Environment.GetEnvironmentVariable("APPIMAGE");
             if (!string.IsNullOrWhiteSpace(appImagePath) && File.Exists(appImagePath)) currentPath = appImagePath;
-            else { _log.Info("Automatische Linux-update vereist starten via het officiële AppImage; handmatige installatie blijft beschikbaar."); return false; }
+            else { _log.Info("Automatische Linux x64-update vereist starten via het officiële AppImage; handmatige installatie blijft beschikbaar."); return false; }
         }
         if (string.IsNullOrWhiteSpace(currentPath) || !File.Exists(currentPath))
             return false;
@@ -86,17 +86,6 @@ public sealed class LauncherUpdateService
         else
             _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
-        if (OperatingSystem.IsMacOS())
-        {
-            _log.Info("Automatische macOS-downgrades vereisen installatie van het geselecteerde DMG-pakket; download dit handmatig vanaf GitHub.");
-            return false;
-        }
-        if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Architecture.X64)
-        {
-            _log.Info("Automatische Linux-updates zijn momenteel alleen beschikbaar voor x86_64.");
-            return false;
-        }
-
         var tag = approved.SourceRef;
         var asset = GetAssetName();
         var url = $"https://github.com/{Repo}/releases/download/{Uri.EscapeDataString(tag)}/{asset}";
@@ -138,9 +127,27 @@ public sealed class LauncherUpdateService
 
             await VerifyReleaseChecksumAsync(tag, asset, temp, ct);
 
-            // Current GitHub releases publish native executables/AppImages.
-            var replacement = temp;
-            await ScheduleReplacementAsync(replacement, currentPath);
+            if (OperatingSystem.IsMacOS())
+            {
+                await PrepareAndScheduleMacOsUpdateAsync(temp, currentPath, ct);
+                return true;
+            }
+
+            if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.Arm64)
+            {
+                var extractDirectory = Path.Combine(HvmcPaths.Root, $"HVMC-arm64-update-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(extractDirectory);
+                ExtractArchive(temp, extractDirectory);
+                var replacement = Directory.GetFiles(extractDirectory, "HVMC", SearchOption.AllDirectories).FirstOrDefault();
+                if (replacement is null)
+                    throw new InvalidOperationException("De Linux ARM64-release bevat geen HVMC-uitvoerbaar bestand.");
+                File.Delete(temp);
+                await ScheduleReplacementAsync(replacement, currentPath, extractDirectory);
+                return true;
+            }
+
+            // Windows and Linux x64 releases publish native executables/AppImages.
+            await ScheduleReplacementAsync(temp, currentPath);
             return true;
         }
         catch (OperationCanceledException)
@@ -161,14 +168,24 @@ public sealed class LauncherUpdateService
             return "HVMC-windows-x64.exe";
 
         if (OperatingSystem.IsLinux())
-            return "HVMC-linux-x86_64.AppImage";
+            return RuntimeInformation.OSArchitecture == Architecture.Arm64
+                ? "HVMC-linux-aarch64.tar.gz"
+                : "HVMC-linux-x86_64.AppImage";
+
+        if (OperatingSystem.IsMacOS())
+            return RuntimeInformation.OSArchitecture == Architecture.Arm64
+                ? "HVMC-macos-apple-silicon.dmg"
+                : "HVMC-macos-intel.dmg";
 
         throw new PlatformNotSupportedException("Voor dit platform is geen automatische launcher-update beschikbaar.");
     }
 
     private static string GetArchiveExtension()
     {
-        return OperatingSystem.IsWindows() ? ".exe" : ".AppImage";
+        if (OperatingSystem.IsWindows()) return ".exe";
+        if (OperatingSystem.IsMacOS()) return ".dmg";
+        if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.Arm64) return ".tar.gz";
+        return ".AppImage";
     }
 
     private async Task VerifyReleaseChecksumAsync(
@@ -335,8 +352,8 @@ public sealed class LauncherUpdateService
                 "#!/bin/sh",
                 "set -u",
                 $"PID={pid}",
-                $"SRC='{EscapeShell(source)}'",
-                $"DST='{EscapeShell(target)}'",
+                $"SRC={EscapeShell(source)}",
+                $"DST={EscapeShell(target)}",
                 "sleep 1",
                 "deadline=$(( $(date +%s) + 30 ))",
                 @"while kill -0 ""$PID"" 2>/dev/null && [ $(date +%s) -lt $deadline ]; do sleep 0.2; done",
@@ -376,6 +393,151 @@ public sealed class LauncherUpdateService
         await Task.Delay(250);
         Environment.Exit(0);
     }
+
+
+    private async Task PrepareAndScheduleMacOsUpdateAsync(
+        string dmgPath, string currentExecutable, CancellationToken ct)
+    {
+        var appBundle = new DirectoryInfo(Path.GetDirectoryName(currentExecutable) ?? string.Empty);
+        while (appBundle is not null && !appBundle.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+            appBundle = appBundle.Parent;
+
+        if (appBundle is null || !appBundle.Exists)
+            throw new InvalidOperationException("De launcher draait niet vanuit een herkenbare .app-bundel. Installeer HVMC eerst vanuit het officiële DMG-bestand.");
+
+        var parent = appBundle.Parent?.FullName
+            ?? throw new InvalidOperationException("De map van de macOS-app kon niet worden bepaald.");
+        var id = Guid.NewGuid().ToString("N");
+        var mountPoint = Path.Combine(HvmcPaths.Root, $"HVMC-mount-{id}");
+        var stagedBundle = Path.Combine(HvmcPaths.Root, $".HVMC-update-{id}.app");
+
+        Directory.CreateDirectory(HvmcPaths.Root);
+        Directory.CreateDirectory(mountPoint);
+
+        try
+        {
+            await RunMacProcessAsync("hdiutil",
+                new[] { "attach", "-nobrowse", "-readonly", "-mountpoint", mountPoint, dmgPath }, ct);
+
+            var candidates = Directory.GetDirectories(mountPoint, "*.app", SearchOption.TopDirectoryOnly);
+            if (candidates.Length != 1)
+                throw new InvalidOperationException("Het macOS-DMG-bestand bevat niet precies één HVMC-app.");
+
+            await RunMacProcessAsync("ditto", new[] { candidates[0], stagedBundle }, ct);
+            await RunMacProcessAsync("hdiutil", new[] { "detach", mountPoint, "-force" }, ct);
+            Directory.Delete(mountPoint, true);
+            File.Delete(dmgPath);
+
+            await ScheduleMacOsBundleReplacementAsync(stagedBundle, appBundle.FullName);
+        }
+        catch
+        {
+            try { await RunMacProcessAsync("hdiutil", new[] { "detach", mountPoint, "-force" }, CancellationToken.None); } catch { }
+            try { if (Directory.Exists(mountPoint)) Directory.Delete(mountPoint, true); } catch { }
+            try { if (Directory.Exists(stagedBundle)) Directory.Delete(stagedBundle, true); } catch { }
+            throw;
+        }
+    }
+
+    private static async Task RunMacProcessAsync(string fileName, IEnumerable<string> arguments, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = fileName,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException($"Kon macOS-hulpprogramma {fileName} niet starten.");
+        var stdout = process.StandardOutput.ReadToEndAsync(ct);
+        var stderr = process.StandardError.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        var error = await stderr;
+        _ = await stdout;
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"{fileName} is mislukt: {error}");
+    }
+
+    private async Task ScheduleMacOsBundleReplacementAsync(string sourceBundle, string targetBundle)
+    {
+        var pid = Environment.ProcessId;
+        var id = Guid.NewGuid().ToString("N");
+        var scriptPath = Path.Combine(HvmcPaths.Root, $"hvmc-macos-update-{id}.sh");
+        var privilegedPath = Path.Combine(HvmcPaths.Root, $"hvmc-macos-replace-{id}.sh");
+        var backupBundle = targetBundle + ".update-backup";
+
+        var privilegedScript = string.Join("\n", new[]
+        {
+            "#!/bin/sh",
+            "set -eu",
+            $"SRC={EscapeShell(sourceBundle)}",
+            $"DST={EscapeShell(targetBundle)}",
+            $"BACKUP={EscapeShell(backupBundle)}",
+            "case \"$1\" in",
+            "  rollback) rm -rf -- \"$DST\"; if [ -e \"$BACKUP\" ]; then mv -- \"$BACKUP\" \"$DST\"; fi ;;",
+            "  cleanup) rm -rf -- \"$BACKUP\" ;;",
+            "  replace) if [ -e \"$BACKUP\" ]; then rm -rf -- \"$BACKUP\"; fi; mv -- \"$DST\" \"$BACKUP\"; if ! mv -- \"$SRC\" \"$DST\"; then mv -- \"$BACKUP\" \"$DST\"; exit 1; fi ;;",
+            "  *) exit 2 ;;",
+            "esac"
+        }) + "\n";
+        await File.WriteAllTextAsync(privilegedPath, privilegedScript, new UTF8Encoding(false));
+        File.SetUnixFileMode(privilegedPath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        string AppleCommand(string action) =>
+            $"do shell script {AppleScriptQuote("/bin/sh " + AppleScriptQuote(privilegedPath) + " " + action)} with administrator privileges";
+
+        var appleReplace = AppleCommand("replace");
+        var appleRollback = AppleCommand("rollback");
+        var appleCleanup = AppleCommand("cleanup");
+        var script = string.Join("\n", new[]
+        {
+            "#!/bin/sh",
+            "set -u",
+            $"PID={EscapeShell(pid.ToString())}",
+            $"DST={EscapeShell(targetBundle)}",
+            $"PRIV={EscapeShell(privilegedPath)}",
+            $"APPLE_REPLACE={EscapeShell(appleReplace)}",
+            $"APPLE_ROLLBACK={EscapeShell(appleRollback)}",
+            $"APPLE_CLEANUP={EscapeShell(appleCleanup)}",
+            "sleep 1",
+            "deadline=$(( $(date +%s) + 60 ))",
+            "while kill -0 \"$PID\" 2>/dev/null && [ \"$(date +%s)\" -lt \"$deadline\" ]; do sleep 0.25; done",
+            "if kill -0 \"$PID\" 2>/dev/null; then exit 1; fi",
+            "if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" replace || exit 1; else /usr/bin/osascript -e \"$APPLE_REPLACE\" || exit 1; fi",
+            "if ! open -a \"$DST\"; then",
+            "  if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" rollback; else /usr/bin/osascript -e \"$APPLE_ROLLBACK\" >/dev/null 2>&1 || true; fi",
+            "  open -a \"$DST\" || true",
+            "  exit 1",
+            "fi",
+            "if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" cleanup; else /usr/bin/osascript -e \"$APPLE_CLEANUP\" >/dev/null 2>&1 || true; fi",
+            "rm -f -- \"$PRIV\" \"$0\""
+        }) + "\n";
+
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false));
+        File.SetUnixFileMode(scriptPath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "/bin/sh",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { scriptPath }
+        });
+
+        _log.Info("macOS-update gedownload en checksum-gecontroleerd. Voor een installatie in Programma's kan macOS om beheerdersrechten vragen.");
+        await Task.Delay(250);
+        Environment.Exit(0);
+    }
+
+    private static string AppleScriptQuote(string value) =>
+        "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     private static string Ps(string value) =>
         "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";

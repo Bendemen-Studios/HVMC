@@ -1,6 +1,6 @@
 # HVMC Android / Chromebook client
 
-## Current milestone: experimental HVMC integration build
+## Current milestone: native HVMC home + signed-release pipeline foundation
 
 The Android build workflow is configured to run on this integration branch and on pull requests targeting `main`. CI validation is in progress; the APK remains preview-only until the production release gates have evidence.
 
@@ -10,7 +10,7 @@ The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAu
 
 The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. The build overlays the HVMC Android account-pool adapter, lease-bound Minecraft session injection and approved modpack synchronizer onto the pinned Amethyst runtime. Branding and the production UI are still incomplete. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
 
-**This APK is an experimental integration build only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** The changes have not yet passed a successful CI build or real Chromebook gameplay test.
+**This APK is an experimental integration build only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** The native home screen and production-signing workflow are implemented in source, but they still need a successful CI build and real Chromebook gameplay test.
 
 ## Why the preview is not production-ready
 
@@ -39,9 +39,9 @@ The Android package can only run on Chromebooks where Android apps are supported
 
 The detailed production architecture, exact account-pool API contract, Android token-storage requirements, Amethyst session-injection implementation, lifecycle rules and release gates are maintained in [PRODUCTION-IMPLEMENTATION.md](PRODUCTION-IMPLEMENTATION.md). This is the implementation contract; the preview remains non-production until every gate has test evidence.
 
-## Production release requirements
+## Build variants and distribution\n\n- Debug preview: `bash android/build-hvmc-preview.sh` (debug signing; never deploy to pupils).\n- Signed release: `BUILD_VARIANT=release HVMC_KEYSTORE_PATH=... HVMC_KEYSTORE_PASSWORD=... HVMC_KEY_ALIAS=... bash android/build-hvmc-preview.sh`.\n- GitHub Actions release workflow: `.github/workflows/chromebook-release.yml`. It requires repository Actions secrets `HVMC_KEYSTORE_BASE64`, `HVMC_KEYSTORE_PASSWORD`, and `HVMC_KEY_ALIAS`. The workflow uploads a signed APK artifact; it does not automatically publish to Managed Google Play.\n- Distribution route A: signed APK as a GitHub Release asset for permitted manual installs.\n- Distribution route B: upload that same signed APK as a private app through Managed Google Play / Google Admin Console.\n\nThe signing key must be created and backed up securely by the repository owner. Never commit the keystore or share its password in chat.\n\n## Production release requirements
 
-- HVMC-branded icon, UI and package identity.
+- HVMC-branded icon, native home screen and package identity (initial implementation present).\n- Pupil-safe mode that prevents access to Amethyst settings/account/profile/import screens (still outstanding).
 - Device registration and authorization integrated.
 - Account-pool lease acquired and securely injected into the Amethyst account/session layer.
 - Heartbeat and guaranteed release/recovery behaviour.

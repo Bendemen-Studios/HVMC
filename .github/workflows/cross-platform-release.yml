@@ -17,6 +17,9 @@ jobs:
   windows:
     name: Build Windows executable
     runs-on: windows-latest
+    env:
+      WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+      WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
     steps:
       - name: Resolve release tag
         id: release
@@ -41,6 +44,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows publish failed." }
           if (-not (Test-Path artifacts/windows/HVMC.exe)) { throw "HVMC.exe missing." }
           Copy-Item artifacts/windows/HVMC.exe HVMC-windows-x64.exe
+      - name: Sign Windows executable with Bendemen certificate (when configured)
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PASSWORD)) {
+            Write-Warning "Windows release is unsigned: configure WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PASSWORD in GitHub Actions secrets."
+            exit 0
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "hvmc-code-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_BASE64))
+            $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+            $signtool = Get-ChildItem (Join-Path $sdkRoot "*\x64\signtool.exe") -ErrorAction Stop |
+              Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if (-not $signtool) { throw "Windows SDK signtool.exe not found." }
+            & $signtool sign /f $pfxPath /p $env:WINDOWS_SIGNING_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 HVMC-windows-x64.exe
+            if ($LASTEXITCODE -ne 0) { throw "Signing HVMC.exe failed." }
+            & $signtool verify /pa /v HVMC-windows-x64.exe
+            if ($LASTEXITCODE -ne 0) { throw "Signature verification failed." }
+          }
+          finally {
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: HVMC-windows-x64.exe
@@ -91,8 +116,34 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
+            # Sign only after Info.plist and every bundle file are in place.
+            # Ad-hoc signing is not Developer ID signing and does not notarize.
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --deep --strict "$APP"
+            DMG_ROOT="artifacts/dmg-$RID"
+            mkdir -p "$DMG_ROOT"
+            cp -R "$APP" "$DMG_ROOT/HVMC School Launcher.app"
+            cat > "$DMG_ROOT/LEES-MIJ.txt" <<'GUIDE'
+          HVMC SCHOOL LAUNCHER - macOS INSTALLATIE
+
+          Deze build is niet ondertekend met een betaald Apple Developer ID-certificaat
+          en is niet door Apple genotariseerd.
+
+          INSTALLEREN
+          1. Sleep "HVMC School Launcher.app" naar Programma's (Applications).
+          2. Open de app via Finder.
+          3. Als macOS de app blokkeert: klik met de rechtermuisknop op de app in
+             Programma's en kies Open. Bevestig daarna nogmaals Open.
+          4. Als die optie niet verschijnt: ga direct na de geblokkeerde start naar
+             Systeeminstellingen > Privacy en beveiliging en kies Open toch,
+             indien macOS deze optie aanbiedt.
+
+          Dit is een bewuste keuze voor een build zonder Developer ID/notarization.
+          Installeer HVMC alleen wanneer je het DMG-bestand via het officiële HVMC-kanaal
+          hebt verkregen. Op beheerde school-Macs kan de systeembeheerder dit blokkeren.
+          GUIDE
             if [[ "$RID" == "osx-x64" ]]; then ASSET="HVMC-macos-intel.dmg"; else ASSET="HVMC-macos-apple-silicon.dmg"; fi
-            hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO "$ASSET"
+            hdiutil create -volname "HVMC" -srcfolder "$DMG_ROOT" -ov -format UDZO "$ASSET"
           done
       - uses: actions/upload-artifact@v4
         with:
@@ -157,9 +208,43 @@ jobs:
           name: HVMC-linux-x86_64.AppImage
           path: HVMC-linux-x86_64.AppImage
 
+
+  linux-arm64:
+    name: Build Linux ARM64 archive
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Resolve release tag
+        id: release
+        shell: bash
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish Linux ARM64 executable archive
+        shell: bash
+        run: |
+          dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r linux-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/linux-arm64
+          test -f artifacts/linux-arm64/HVMC
+          chmod +x artifacts/linux-arm64/HVMC
+          tar -C artifacts/linux-arm64 -czf HVMC-linux-aarch64.tar.gz HVMC
+          test -s HVMC-linux-aarch64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HVMC-linux-aarch64.tar.gz
+          path: HVMC-linux-aarch64.tar.gz
+
   publish:
     name: Attach native installers to GitHub release
-    needs: [windows, macos, linux]
+    needs: [windows, macos, linux, linux-arm64]
     runs-on: ubuntu-latest
     steps:
       - name: Resolve release tag
@@ -177,8 +262,8 @@ jobs:
       - name: Prepare checksums
         run: |
           find release-assets -type f -maxdepth 3 -print -exec cp {} . \;
-          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage
-          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage > HVMC-SHA256SUMS.txt
+          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage HVMC-*.tar.gz
+          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage HVMC-*.tar.gz > HVMC-SHA256SUMS.txt
       - name: Upload native downloads
         uses: softprops/action-gh-release@v2
         with:
@@ -188,6 +273,7 @@ jobs:
             HVMC-macos-intel.dmg
             HVMC-macos-apple-silicon.dmg
             HVMC-linux-x86_64.AppImage
+            HVMC-linux-aarch64.tar.gz
             HVMC-SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ github.token }}
