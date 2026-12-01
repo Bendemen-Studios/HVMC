@@ -1,0 +1,200 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+internal static class Program
+{
+    private const string ReleaseEndpoint = "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current";
+    private const string ReleaseBase = "https://github.com/Bendemen-Studios/HVMC/releases/download/";
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(10) };
+    private static string Target = "";
+    private static string Root = "";
+    private static string LogPath = "";
+
+    private static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            var targetArg = Array.FindIndex(args, x => x.Equals("--target", StringComparison.OrdinalIgnoreCase));
+            if (targetArg < 0 || targetArg + 1 >= args.Length)
+                return 2;
+
+            Target = Path.GetFullPath(args[targetArg + 1]);
+            Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bendemen", "HVMC", "UpdateAgent");
+            Directory.CreateDirectory(Root);
+            LogPath = Path.Combine(Root, "agent.log");
+
+            using var mutex = new Mutex(true, "Local\\Bendemen.HVMC.UpdateAgent", out var ownsMutex);
+            if (!ownsMutex) return 0;
+
+            Log($"Update Agent gestart. Doelbestand: {Target}");
+            while (true)
+            {
+                try { await CheckAndStageAsync(); }
+                catch (Exception ex) { Log($"Controle mislukt: {ex}"); }
+                await Task.Delay(TimeSpan.FromMinutes(5));
+            }
+        }
+        catch { return 1; }
+    }
+
+    private static async Task CheckAndStageAsync()
+    {
+        if (!File.Exists(Target))
+        {
+            Log("HVMC.exe nog niet gevonden; volgende controle probeert opnieuw.");
+            return;
+        }
+
+        using var response = await Http.GetAsync(ReleaseEndpoint);
+        if (!response.IsSuccessStatusCode)
+        {
+            Log($"Releasecontrole HTTP {(int)response.StatusCode}.");
+            return;
+        }
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        var remoteText = root.GetProperty("version").GetString() ?? "";
+        var tag = root.GetProperty("sourceRef").GetString() ?? "";
+        if (!Version.TryParse(remoteText, out var remote) ||
+            !string.Equals(tag, $"v{remote.Major}.{remote.Minor}", StringComparison.Ordinal))
+        {
+            Log("Accountserver gaf een ongeldige goedgekeurde versie terug.");
+            return;
+        }
+
+        var localText = FileVersionInfo.GetVersionInfo(Target).FileVersion;
+        if (!Version.TryParse(localText, out var local))
+            local = new Version(0, 0);
+
+        if (local.Major == remote.Major && local.Minor == remote.Minor)
+        {
+            Log($"Launcher is actueel ({local}).");
+            return;
+        }
+
+        var staged = Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe");
+        var marker = staged + ".version";
+        if (File.Exists(staged) && File.Exists(marker) &&
+            (await File.ReadAllTextAsync(marker)).Trim() == remote.ToString(2) &&
+            IsValidExecutable(staged, remote))
+        {
+            Log($"Versie {remote} staat al klaar.");
+        }
+        else
+        {
+            TryDelete(staged);
+            var url = $"{ReleaseBase}{tag}/HVMC.exe";
+            Log($"Versie {local} -> {remote}: downloaden op de achtergrond.");
+            using var download = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+            if (download.StatusCode == HttpStatusCode.NotFound)
+            {
+                Log($"Releasebestand voor {tag} is nog niet beschikbaar.");
+                return;
+            }
+            download.EnsureSuccessStatusCode();
+            await using (var input = await download.Content.ReadAsStreamAsync())
+            await using (var output = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
+                await input.CopyToAsync(output);
+
+            if (!IsValidExecutable(staged, remote))
+            {
+                TryDelete(staged);
+                throw new InvalidDataException($"Gedownloade launcher is ongeldig of heeft niet versie {remote}.");
+            }
+            await File.WriteAllTextAsync(marker, remote.ToString(2));
+            Log($"Versie {remote} volledig gedownload en gecontroleerd.");
+        }
+
+        if (IsTargetRunning())
+        {
+            Log("HVMC draait nog; installatie wacht tot de launcher is afgesloten.");
+            return;
+        }
+
+        ApplyUpdate(staged, remote);
+    }
+
+    private static bool IsValidExecutable(string path, Version expected)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length < 1_000_000) return false;
+            using var stream = File.OpenRead(path);
+            if (stream.ReadByte() != 0x4D || stream.ReadByte() != 0x5A) return false;
+            var version = FileVersionInfo.GetVersionInfo(path).FileVersion;
+            return Version.TryParse(version, out var parsed) &&
+                parsed.Major == expected.Major && parsed.Minor == expected.Minor;
+        }
+        catch { return false; }
+    }
+
+    private static bool IsTargetRunning()
+    {
+        var processName = Path.GetFileNameWithoutExtension(Target);
+        foreach (var process in Process.GetProcessesByName(processName))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (string.Equals(Path.GetFullPath(process.MainModule!.FileName!), Target, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch
+                {
+                    // If Windows denies access to process details, fail safe: do not replace.
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void ApplyUpdate(string staged, Version version)
+    {
+        var backup = Target + ".previous";
+        var swap = Target + ".new";
+        TryDelete(swap);
+        File.Copy(staged, swap, true);
+        if (!IsValidExecutable(swap, version))
+            throw new InvalidDataException("Controle van tijdelijk vervangbestand mislukt.");
+
+        try
+        {
+            if (File.Exists(backup)) File.Delete(backup);
+            File.Move(Target, backup);
+            File.Move(swap, Target);
+            if (!IsValidExecutable(Target, version))
+                throw new InvalidDataException("De geplaatste launcher heeft niet de verwachte versie.");
+            TryDelete(backup);
+            TryDelete(staged);
+            TryDelete(staged + ".version");
+            Log($"HVMC succesvol bijgewerkt naar {version}. Start de launcher wanneer je wilt spelen.");
+        }
+        catch
+        {
+            TryDelete(Target);
+            if (File.Exists(backup)) File.Move(backup, Target);
+            throw;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
+    }
+
+    private static void Log(string message)
+    {
+        try
+        {
+            File.AppendAllText(LogPath, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {message}{Environment.NewLine}");
+        }
+        catch { }
+    }
+}

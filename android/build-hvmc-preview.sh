@@ -89,7 +89,7 @@ upstream = Path(sys.argv[2])
 java_root = upstream / "app_pojavlauncher/src/main/java/net/kdt/pojavlaunch"
 java_root.mkdir(parents=True, exist_ok=True)
 
-for name in ("AccountPoolClient.java", "HvmcLaunchSession.java", "HvmcContentSync.java"):
+for name in ("AccountPoolClient.java", "HvmcLaunchSession.java", "HvmcContentSync.java", "HvmcChromeOsUpdates.java"):
     source = repo / "android/integration" / name
     if not source.is_file():
         raise SystemExit(f"Missing HVMC Android integration source: {source}")
@@ -101,7 +101,34 @@ old = "Tools.launchMinecraft(this, minecraftAccount, minecraftProfile, versionId
 new = "HvmcLaunchSession.launch(this, minecraftAccount, minecraftProfile, versionId, requiredJavaVersion);"
 if source.count(old) != 1:
     raise SystemExit("Pinned Amethyst MainActivity launch hook changed; refusing an unsafe patch.")
-main_activity.write_text(source.replace(old, new), encoding="utf-8")
+source = source.replace(old, new)
+
+# Run the official Google Play in-app update check whenever the launcher returns
+# to the foreground. Managed Google Play remains the authority for school devices.
+resume = """    public void onResume() {
+        super.onResume();
+        if(PREF_ENABLE_GYRO) mGyroControl.enable();"""
+resume_new = """    public void onResume() {
+        super.onResume();
+        HvmcChromeOsUpdates.check(this);
+        HvmcChromeOsUpdates.onResume(this);
+        if(PREF_ENABLE_GYRO) mGyroControl.enable();"""
+if source.count(resume) != 1:
+    raise SystemExit("Pinned Amethyst onResume hook changed; refusing unsafe update integration.")
+source = source.replace(resume, resume_new)
+main_activity.write_text(source, encoding="utf-8")
+
+# Add Play's official in-app update client. Production updates must be distributed
+# with the same signing key through Managed Google Play.
+gradle = upstream / "app_pojavlauncher/build.gradle"
+build = gradle.read_text(encoding="utf-8")
+dependency = "    implementation 'com.google.android.play:app-update:2.1.0'"
+if dependency not in build:
+    marker = "dependencies {"
+    if build.count(marker) != 1:
+        raise SystemExit("Pinned Gradle dependencies block changed; refusing unsafe Play update dependency patch.")
+    build = build.replace(marker, marker + "\n" + dependency, 1)
+    gradle.write_text(build, encoding="utf-8")
 
 # Apply native HVMC launcher icon assets for legacy and adaptive-icon Android versions.
 branding = repo / "android/branding"
@@ -148,7 +175,7 @@ HVMC application ID: $APP_ID.debug
 Displayed app label: $APP_LABEL (Debug)
 Build type: Android debug build, signed with the upstream debug signing configuration
 Source modifications: HVMC launcher icon/name, Android Keystore account-pool client, one-time device authorization, Java runtime preflight, approved modpack sync with Git blob verification, lease-bound Minecraft session injection and heartbeat/release wrapper
-Not implemented: approved in-app update enforcement, production signing, full HVMC-native launcher UI and Chromebook device validation
+Not implemented: production signing, full HVMC-native launcher UI and Chromebook device validation. Google Play In-App Updates are integrated for Play-installed packages; Managed Google Play remains the school fleet update channel.
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 

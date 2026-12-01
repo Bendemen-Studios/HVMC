@@ -2,7 +2,7 @@ name: Cross-platform launcher CI
 
 "on":
   push:
-    branches: [main, cross-platform-development]
+    branches: [main, cross-platform-development, 'feature/**']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -12,6 +12,33 @@ permissions:
   pull-requests: read
 
 jobs:
+
+  background-update-agent:
+    name: Build background update agent
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            file: HVMC.UpdateAgent.exe
+          - os: macos-latest
+            rid: osx-x64
+            file: HVMC.UpdateAgent
+          - os: ubuntu-latest
+            rid: linux-x64
+            file: HVMC.UpdateAgent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish update agent
+        run: dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -o artifacts/agent
+      - name: Verify update agent
+        shell: bash
+        run: test -s "artifacts/agent/${{ matrix.file }}"
   windows:
     runs-on: windows-latest
     steps:

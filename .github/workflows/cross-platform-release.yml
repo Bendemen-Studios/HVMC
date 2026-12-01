@@ -73,10 +73,14 @@ jobs:
           VERSION="${VERSION#v}"
           for RID in osx-x64 osx-arm64; do
             dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "artifacts/$RID"
+            dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -o "artifacts/agent-$RID"
             test -f "artifacts/$RID/HVMC"
+            test -f "artifacts/agent-$RID/HVMC.UpdateAgent"
             APP="artifacts/HVMC-$RID.app"
             mkdir -p "$APP/Contents/MacOS"
             cp "artifacts/$RID/HVMC" "$APP/Contents/MacOS/HVMC"
+            cp "artifacts/agent-$RID/HVMC.UpdateAgent" "$APP/Contents/MacOS/HVMC.UpdateAgent"
+            chmod +x "$APP/Contents/MacOS/HVMC.UpdateAgent"
             chmod +x "$APP/Contents/MacOS/HVMC"
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -91,13 +95,22 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
-            if [[ "$RID" == "osx-x64" ]]; then ASSET="HVMC-macos-intel.dmg"; else ASSET="HVMC-macos-apple-silicon.dmg"; fi
+            if [[ "$RID" == "osx-x64" ]]; then
+              ASSET="HVMC-macos-intel.dmg"
+              ZIP="HVMC-macos-intel.zip"
+            else
+              ASSET="HVMC-macos-apple-silicon.dmg"
+              ZIP="HVMC-macos-apple-silicon.zip"
+            fi
             hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO "$ASSET"
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
           done
       - uses: actions/upload-artifact@v4
         with:
           name: macos-dmg-assets
-          path: HVMC-macos-*.dmg
+          path: |
+            HVMC-macos-*.dmg
+            HVMC-macos-*.zip
 
   linux:
     name: Build Linux AppImage
@@ -123,14 +136,19 @@ jobs:
         shell: bash
         run: |
           dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
+          dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/agent
           test -f artifacts/publish/HVMC
+          test -f artifacts/agent/HVMC.UpdateAgent
           APPDIR="$PWD/artifacts/AppDir"
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
           cp artifacts/publish/HVMC "$APPDIR/usr/bin/HVMC"
-          chmod +x "$APPDIR/usr/bin/HVMC"
+          cp artifacts/agent/HVMC.UpdateAgent "$APPDIR/usr/bin/HVMC.UpdateAgent"
+          chmod +x "$APPDIR/usr/bin/HVMC" "$APPDIR/usr/bin/HVMC.UpdateAgent"
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
+          export APPDIR="$HERE"
+          export APPIMAGE="${APPIMAGE:-$ARGV0}"
           exec "$HERE/usr/bin/HVMC" "$@"
           EOF
           chmod +x "$APPDIR/AppRun"
@@ -177,8 +195,8 @@ jobs:
       - name: Prepare checksums
         run: |
           find release-assets -type f -maxdepth 3 -print -exec cp {} . \;
-          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage
-          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.AppImage > HVMC-SHA256SUMS.txt
+          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.zip HVMC-*.AppImage
+          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.zip HVMC-*.AppImage > HVMC-SHA256SUMS.txt
       - name: Upload native downloads
         uses: softprops/action-gh-release@v2
         with:
@@ -187,6 +205,8 @@ jobs:
             HVMC-windows-x64.exe
             HVMC-macos-intel.dmg
             HVMC-macos-apple-silicon.dmg
+            HVMC-macos-intel.zip
+            HVMC-macos-apple-silicon.zip
             HVMC-linux-x86_64.AppImage
             HVMC-SHA256SUMS.txt
         env:

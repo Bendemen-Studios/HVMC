@@ -772,6 +772,16 @@ public partial class MainWindow : Window
         var currentExe = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe)) return false;
 
+        // Once the per-user background agent is installed, it owns launcher
+        // updates and downgrades. Avoid racing it with the legacy in-process
+        // replacement flow; older installations still bootstrap themselves.
+        var updateAgent = Path.Combine(Path.GetDirectoryName(currentExe)!, "HVMC.UpdateAgent.exe");
+        if (File.Exists(updateAgent))
+        {
+            WriteLauncherLog("Achtergrond Update Agent is geïnstalleerd; launcherupdates worden buiten het launcherproces afgehandeld.");
+            return false;
+        }
+
         var currentVersion = GetInstalledLauncherVersion();
         SaveInstalledLauncherVersion(currentVersion);
 
@@ -1033,7 +1043,7 @@ public partial class MainWindow : Window
             "  Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory",
             "} catch {",
             "  try { if (-not (Test-Path -LiteralPath $TargetPath) -and (Test-Path -LiteralPath $BackupPath)) { Move-Item -LiteralPath $BackupPath -Destination $TargetPath -Force -ErrorAction SilentlyContinue } } catch {}",
-            "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory } } catch {},"
+            "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory } } catch {}",
             "} finally {",
             "  try { if (Test-Path -LiteralPath $SourcePath) { Remove-Item -LiteralPath $SourcePath -Force -ErrorAction SilentlyContinue } } catch {}",
             "  Start-Sleep -Milliseconds 300",

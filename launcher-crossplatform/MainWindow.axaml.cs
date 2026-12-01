@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         HvmcPaths.Ensure();
+        TryRegisterBackgroundUpdateAgent();
 
         _accounts = new AccountPoolClient(_http, _log);
         _accounts.DeviceBlocked += () => Dispatcher.UIThread.Post(async () => await BlockDeviceAsync());
@@ -44,6 +45,57 @@ public partial class MainWindow : Window
             _accounts.Dispose();
             _http.Dispose();
         };
+    }
+
+
+    private void TryRegisterBackgroundUpdateAgent()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return; // Windows is registered by the signed setup installer.
+            var agent = Path.Combine(AppContext.BaseDirectory, "HVMC.UpdateAgent");
+            if (OperatingSystem.IsMacOS())
+                agent = Path.Combine(AppContext.BaseDirectory, "HVMC.UpdateAgent");
+            else if (OperatingSystem.IsLinux())
+            {
+                var appDir = Environment.GetEnvironmentVariable("APPDIR");
+                if (!string.IsNullOrWhiteSpace(appDir))
+                    agent = Path.Combine(appDir, "usr", "bin", "HVMC.UpdateAgent");
+            }
+
+            var target = Environment.GetEnvironmentVariable("APPIMAGE");
+            if (OperatingSystem.IsMacOS())
+            {
+                var processPath = Environment.ProcessPath;
+                if (!string.IsNullOrWhiteSpace(processPath))
+                {
+                    var marker = processPath.IndexOf(".app/Contents/MacOS/", StringComparison.Ordinal);
+                    target = marker >= 0 ? processPath[..(marker + 4)] : processPath;
+                }
+            }
+            if (string.IsNullOrWhiteSpace(target) || !File.Exists(agent) || !(File.Exists(target) || (OperatingSystem.IsMacOS() && Directory.Exists(target))))
+            {
+                _log.Info("Background update agent wordt niet geregistreerd: agent of installatiedoel ontbreekt.");
+                return;
+            }
+
+            var start = new ProcessStartInfo
+            {
+                FileName = agent,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            start.ArgumentList.Add("--install");
+            start.ArgumentList.Add("--target");
+            start.ArgumentList.Add(target);
+            start.ArgumentList.Add("--version");
+            start.ArgumentList.Add(App.AppVersion);
+            Process.Start(start);
+        }
+        catch (Exception ex)
+        {
+            _log.Error($"Background update agent registreren mislukt: {ex.Message}");
+        }
     }
 
     private async Task InitializeAsync()

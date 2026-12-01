@@ -23,7 +23,7 @@ The desktop HVMC client currently performs the following operations:
 
 The Android integration now implements device authorization with Android Keystore-backed token encryption, status/heartbeat calls, lease acquire/heartbeat/release, and a launch wrapper that injects the leased identity into the transient Amethyst account object. The approved modpack synchronizer resolves the release API's pinned source commit, verifies each Git blob SHA-1 and only removes files owned by its previous manifest. These changes still require compilation and real-device proof.
 
-The Android client consumes the centrally approved modpack revision; it does not expose per-organization modpack choices or follow a mutable branch.
+The Android client consumes the centrally approved modpack revision; it does not expose per-organization modpack choices or follow a mutable branch. Launcher package updates use Google Play's in-app update API; for school fleets, Managed Google Play is the authoritative distribution and silent-update channel. GitHub downloads are deliberately not installed directly by the app.
 
 ## Minecraft runtime
 
@@ -46,7 +46,7 @@ The detailed production architecture, exact account-pool API contract, Android t
 - Account-pool lease acquired and securely injected into the Amethyst account/session layer.
 - Heartbeat and guaranteed release/recovery behaviour.
 - Central approved modpack sync, pinned to the dashboard-approved commit SHA.
-- Launcher update enforcement using the dashboard-approved release channel.
+- Launcher updates through Google Play In-App Updates and Managed Google Play. School devices must install the same signed package from Managed Google Play; sideloaded debug builds cannot self-update.
 - Release APK signed with a dedicated Bendemen/HVMC release key stored in GitHub Actions secrets; never use the debug key for production.
 - LGPL compliance: retain upstream notices, provide the corresponding modified source and license, and provide required installation/relinking information.
 - Real Chromebook tests on ARM64 and x86_64, including keyboard/mouse, fullscreen, renderer, audio, suspend/resume and managed installation.
@@ -67,4 +67,4 @@ The preview files are written to `artifacts/chromebook-preview/`.
 
 ## Distribution to schools
 
-The preview APK is not published as a GitHub Release asset. After production integration and testing, the same production-signed APK can be uploaded as a private Android app through Google Admin Console / Managed Google Play. A debug-signed preview must not be used for production updates.
+The preview APK is not published as a GitHub Release asset. It includes a Google Play update integration, but debug-signed preview builds cannot receive production Play updates and are not eligible for Managed Google Play production deployment. After production integration and testing, the same production-signed APK can be uploaded as a private Android app through Google Admin Console / Managed Google Play. A debug-signed preview must not be used for production updates.
