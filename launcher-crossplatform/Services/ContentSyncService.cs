@@ -111,6 +111,10 @@ public sealed class ContentSyncService
                     MinecraftVersion = approved.MinecraftVersion,
                     FabricProfile = approved.FabricProfile,
                     SourceRef = approved.SourceRef,
+                    // Include the selected channel in the sync fingerprint. Two
+                    // channels can share a Git tree but require different files
+                    // and Fabric profiles in the active Minecraft directory.
+                    TreeSha = index.TreeSha + ":" + approved.ContentFolder,
                     Files = selectedFiles
                 };
             }
