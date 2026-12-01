@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'launcher/**'
+      - 'updater-agent/**'
       - 'installer/**'
       - 'HVMCUpdater.ps1'
       - 'version.txt'
@@ -227,6 +228,15 @@ jobs:
           if ($pe.Length -lt 2 -or $pe[0] -ne 0x4D -or $pe[1] -ne 0x5A) { throw "HVMC.exe heeft geen geldige MZ/PE-header." }
           Write-Host "Launcher artifact OK: $($item.Length) bytes"
 
+      - name: Publish background update agent
+        run: dotnet publish updater-agent/HVMC.UpdateAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/UpdateAgent
+      - name: Verify background update agent
+        shell: pwsh
+        run: |
+          $agent = "artifacts/UpdateAgent/HVMC.UpdateAgent.exe"
+          if (-not (Test-Path -LiteralPath $agent)) { throw "HVMC.UpdateAgent.exe ontbreekt." }
+          if ((Get-Item -LiteralPath $agent).Length -lt 1MB) { throw "HVMC.UpdateAgent.exe lijkt ongeldig." }
+
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress -y
@@ -259,6 +269,7 @@ jobs:
           prerelease: false
           files: |
             artifacts/HVMCLauncher/HVMC.exe
+            artifacts/UpdateAgent/HVMC.UpdateAgent.exe
             artifacts/HVMC/HVMC-Setup.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
