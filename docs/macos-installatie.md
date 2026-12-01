@@ -16,7 +16,7 @@ De macOS-downloads van HVMC worden momenteel gebouwd zonder betaald Apple Develo
 
 - Installeer alleen een DMG die via het officiële HVMC-downloadkanaal is verkregen.
 - Op door een school beheerde Macs kan beleid van de systeembeheerder het openen van niet-genotariseerde apps blokkeren. In dat geval moet de beheerder HVMC toestaan; de gebruiker kan dit niet altijd zelf oplossen.
-- Automatische updates downloaden de release via HTTPS en controleren de SHA-256-checksum. De updater vervangt de bestaande `.app`-bundel. De gebruiker moet schrijfrechten hebben op de map waarin HVMC staat. Installatie in `/Applications` kan afhankelijk van de Mac-beheerinstellingen om beheerdersrechten vragen.
+- Automatische updates downloaden de release via HTTPS en controleren de SHA-256-checksum. De updater bereidt de nieuwe `.app` eerst in de gebruikersmap voor. Als de map van de geïnstalleerde app niet schrijfbaar is (bijvoorbeeld `/Applications`), vraagt macOS via een beheerdersvenster om toestemming voor het vervangen. Annuleert de gebruiker dit verzoek, dan wordt de update niet toegepast en blijft de bestaande installatie behouden.
 - Zonder Developer ID en notarisatie kunnen macOS-waarschuwingen blijven verschijnen. Voor een soepelere schoolbrede uitrol is later een Developer ID-certificaat met notarisatie aanbevolen.
 
 ## Wat ad-hoc signing wel en niet doet
