@@ -183,9 +183,7 @@ internal static class Program
         }
         else
         {
-            var app = Target.Contains(".app/Contents/MacOS/", StringComparison.Ordinal)
-                ? Target[..Target.IndexOf(".app/Contents/MacOS/", StringComparison.Ordinal) + 4]
-                : Directory.GetParent(Target)?.Parent?.Parent?.FullName ?? throw new InvalidOperationException("macOS .app map niet gevonden.");
+            var app = Target;
             var extract = Path.Combine(Root, "macos-update");
             if (Directory.Exists(extract)) Directory.Delete(extract, true);
             Directory.CreateDirectory(extract);
