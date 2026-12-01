@@ -61,6 +61,10 @@ replacements = {
     'resValue "string", "app_short_name", "Amethyst (Debug)"': f'resValue "string", "app_short_name", "{label} (Debug)"',
     'resValue "string", "app_name", "Amethyst"': f'resValue "string", "app_name", "{label}"',
     'resValue "string", "app_short_name", "Amethyst"': f'resValue "string", "app_short_name", "{label}"',
+    'storeFile file("aamc_upload.jks")': 'storeFile file(System.getenv("HVMC_KEYSTORE_PATH") ?: "aamc_upload.jks")',
+    'storePassword System.getenv("GPLAY_KEYSTORE_PASSWORD")': 'storePassword System.getenv("HVMC_KEYSTORE_PASSWORD")',
+    'keyAlias "android_github_release"': 'keyAlias System.getenv("HVMC_KEY_ALIAS") ?: "hvmc_release"',
+    'keyPassword System.getenv("GPLAY_KEYSTORE_PASSWORD")': 'keyPassword System.getenv("HVMC_KEYSTORE_PASSWORD")',
 }
 for old, new in replacements.items():
     if old not in source:
