@@ -27,11 +27,11 @@ public sealed class LauncherUpdateService
     public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
     {
         var currentPath = Environment.ProcessPath;
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.X64)
         {
             var appImagePath = Environment.GetEnvironmentVariable("APPIMAGE");
             if (!string.IsNullOrWhiteSpace(appImagePath) && File.Exists(appImagePath)) currentPath = appImagePath;
-            else { _log.Info("Automatische Linux-update vereist starten via het officiële AppImage; handmatige installatie blijft beschikbaar."); return false; }
+            else { _log.Info("Automatische Linux x64-update vereist starten via het officiële AppImage; handmatige installatie blijft beschikbaar."); return false; }
         }
         if (string.IsNullOrWhiteSpace(currentPath) || !File.Exists(currentPath))
             return false;
@@ -139,7 +139,19 @@ if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Archi
                 return true;
             }
 
-            // Windows and Linux releases publish native executables/AppImages.
+            if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.Arm64)
+            {
+                var extractDirectory = Path.Combine(HvmcPaths.Root, $"HVMC-arm64-update-{Guid.NewGuid():N}");
+                Directory.CreateDirectory(extractDirectory);
+                ExtractArchive(temp, extractDirectory);
+                var replacement = Directory.GetFiles(extractDirectory, "HVMC", SearchOption.AllDirectories).FirstOrDefault();
+                if (replacement is null)
+                    throw new InvalidOperationException("De Linux ARM64-release bevat geen HVMC-uitvoerbaar bestand.");
+                await ScheduleReplacementAsync(replacement, currentPath, extractDirectory);
+                return true;
+            }
+
+            // Windows and Linux x64 releases publish native executables/AppImages.
             await ScheduleReplacementAsync(temp, currentPath);
             return true;
         }
@@ -161,7 +173,9 @@ if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Archi
             return "HVMC-windows-x64.exe";
 
         if (OperatingSystem.IsLinux())
-            return "HVMC-linux-x86_64.AppImage";
+            return RuntimeInformation.OSArchitecture == Architecture.Arm64
+                ? "HVMC-linux-aarch64.tar.gz"
+                : "HVMC-linux-x86_64.AppImage";
 
         if (OperatingSystem.IsMacOS())
             return RuntimeInformation.OSArchitecture == Architecture.Arm64
@@ -175,6 +189,7 @@ if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Archi
     {
         if (OperatingSystem.IsWindows()) return ".exe";
         if (OperatingSystem.IsMacOS()) return ".dmg";
+        if (OperatingSystem.IsLinux() && RuntimeInformation.OSArchitecture == Architecture.Arm64) return ".tar.gz";
         return ".AppImage";
     }
 
