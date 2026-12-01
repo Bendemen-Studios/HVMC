@@ -62,7 +62,7 @@ internal static class Program
         if (OperatingSystem.IsWindows())
         {
             using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            key.SetValue("HVMC Update Agent", $"\\"{stable}\\" --target \\"{target}\\"");
+            key.SetValue("HVMC Update Agent", $"\\\"{stable}\\\" --target \\"{target}\\"");
         }
         else if (OperatingSystem.IsMacOS())
         {
@@ -78,7 +78,7 @@ internal static class Program
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "systemd", "user");
             Directory.CreateDirectory(dir);
             var unit = Path.Combine(dir, "hvmc-update-agent.service");
-            File.WriteAllText(unit, $"[Unit]\nDescription=HVMC background update agent\nAfter=network-online.target\n\n[Service]\nExecStart=\\\"{stable}\\\" --target \\\"{target}\\\"\nRestart=always\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n");
+            File.WriteAllText(unit, $"[Unit]{Environment.NewLine}Description=HVMC background update agent{Environment.NewLine}After=network-online.target{Environment.NewLine}{Environment.NewLine}[Service]{Environment.NewLine}ExecStart=\\\"{stable}\\\" --target \\"{target}\\"{Environment.NewLine}Restart=always{Environment.NewLine}RestartSec=30{Environment.NewLine}{Environment.NewLine}[Install]{Environment.NewLine}WantedBy=default.target{Environment.NewLine}");
             Run("systemctl", "--user", "daemon-reload");
             Run("systemctl", "--user", "enable", "--now", "hvmc-update-agent.service");
         }
@@ -167,8 +167,9 @@ internal static class Program
             {
                 try {
                     var runningPath = Path.GetFullPath(p.MainModule!.FileName!);
-                    if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;\n                    if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;\n                }
-                catch { return true; }
+                    var runningPath = Path.GetFullPath(p.MainModule!.FileName!);
+                    if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;
+                    if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;
             }
         }
         return false;
