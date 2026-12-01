@@ -17,6 +17,9 @@ jobs:
   windows:
     name: Build Windows executable
     runs-on: windows-latest
+    env:
+      WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+      WINDOWS_SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
     steps:
       - name: Resolve release tag
         id: release
@@ -42,31 +45,27 @@ jobs:
           if (-not (Test-Path artifacts/windows/HVMC.exe)) { throw "HVMC.exe missing." }
           Copy-Item artifacts/windows/HVMC.exe HVMC-windows-x64.exe
       - name: Sign Windows executable with Bendemen certificate
-        if: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 != '' && secrets.WINDOWS_SIGNING_PASSWORD != '' }}
+        if: ${{ env.WINDOWS_SIGNING_PFX_BASE64 != '' && env.WINDOWS_SIGNING_PASSWORD != '' }}
         shell: pwsh
         env:
-          PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
-          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
         run: |
           $pfxPath = Join-Path $env:RUNNER_TEMP "hvmc-code-signing.pfx"
           try {
-            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:PFX_BASE64))
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_BASE64))
             $sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
             $signtool = Get-ChildItem (Join-Path $sdkRoot "*\x64\signtool.exe") -ErrorAction Stop |
               Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
             if (-not $signtool) { throw "Windows SDK signtool.exe not found." }
-            & $signtool sign /f $pfxPath /p $env:PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 HVMC-windows-x64.exe
+            & $signtool sign /f $pfxPath /p $env:WINDOWS_SIGNING_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 HVMC-windows-x64.exe
             if ($LASTEXITCODE -ne 0) { throw "Signing HVMC.exe failed." }
             & $signtool verify /pa /v HVMC-windows-x64.exe
             if ($LASTEXITCODE -ne 0) { throw "Signature verification failed." }
           }
           finally {
             Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
-            Remove-Item Env:PFX_BASE64 -ErrorAction SilentlyContinue
-            Remove-Item Env:PFX_PASSWORD -ErrorAction SilentlyContinue
           }
       - name: Warn when Windows signing secrets are not configured
-        if: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 == '' || secrets.WINDOWS_SIGNING_PASSWORD == '' }}
+        if: ${{ env.WINDOWS_SIGNING_PFX_BASE64 == '' || env.WINDOWS_SIGNING_PASSWORD == '' }}
         shell: pwsh
         run: Write-Warning "Windows release is unsigned: configure WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PASSWORD in GitHub Actions secrets."
       - uses: actions/upload-artifact@v4
