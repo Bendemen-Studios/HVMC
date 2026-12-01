@@ -86,12 +86,7 @@ public sealed class LauncherUpdateService
         else
             _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
-        if (OperatingSystem.IsMacOS())
-        {
-            _log.Info("Automatische macOS-downgrades vereisen installatie van het geselecteerde DMG-pakket; download dit handmatig vanaf GitHub.");
-            return false;
-        }
-        if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Architecture.X64)
+if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Architecture.X64)
         {
             _log.Info("Automatische Linux-updates zijn momenteel alleen beschikbaar voor x86_64.");
             return false;
@@ -138,9 +133,14 @@ public sealed class LauncherUpdateService
 
             await VerifyReleaseChecksumAsync(tag, asset, temp, ct);
 
-            // Current GitHub releases publish native executables/AppImages.
-            var replacement = temp;
-            await ScheduleReplacementAsync(replacement, currentPath);
+            if (OperatingSystem.IsMacOS())
+            {
+                await PrepareAndScheduleMacOsUpdateAsync(temp, currentPath, ct);
+                return true;
+            }
+
+            // Windows and Linux releases publish native executables/AppImages.
+            await ScheduleReplacementAsync(temp, currentPath);
             return true;
         }
         catch (OperationCanceledException)
@@ -163,12 +163,19 @@ public sealed class LauncherUpdateService
         if (OperatingSystem.IsLinux())
             return "HVMC-linux-x86_64.AppImage";
 
+        if (OperatingSystem.IsMacOS())
+            return RuntimeInformation.OSArchitecture == Architecture.Arm64
+                ? "HVMC-macos-apple-silicon.dmg"
+                : "HVMC-macos-intel.dmg";
+
         throw new PlatformNotSupportedException("Voor dit platform is geen automatische launcher-update beschikbaar.");
     }
 
     private static string GetArchiveExtension()
     {
-        return OperatingSystem.IsWindows() ? ".exe" : ".AppImage";
+        if (OperatingSystem.IsWindows()) return ".exe";
+        if (OperatingSystem.IsMacOS()) return ".dmg";
+        return ".AppImage";
     }
 
     private async Task VerifyReleaseChecksumAsync(
@@ -373,6 +380,116 @@ public sealed class LauncherUpdateService
             });
         }
 
+        await Task.Delay(250);
+        Environment.Exit(0);
+    }
+
+
+    private async Task PrepareAndScheduleMacOsUpdateAsync(
+        string dmgPath, string currentExecutable, CancellationToken ct)
+    {
+        var appBundle = new DirectoryInfo(Path.GetDirectoryName(currentExecutable) ?? string.Empty);
+        while (appBundle is not null && !appBundle.Name.EndsWith(".app", StringComparison.OrdinalIgnoreCase))
+            appBundle = appBundle.Parent;
+
+        if (appBundle is null || !appBundle.Exists)
+            throw new InvalidOperationException("De launcher draait niet vanuit een herkenbare .app-bundel. Installeer HVMC eerst vanuit het officiële DMG-bestand.");
+
+        var parent = appBundle.Parent?.FullName
+            ?? throw new InvalidOperationException("De map van de macOS-app kon niet worden bepaald.");
+        var id = Guid.NewGuid().ToString("N");
+        var mountPoint = Path.Combine(HvmcPaths.Root, $"HVMC-mount-{id}");
+        var stagedBundle = Path.Combine(parent, $".HVMC-update-{id}.app");
+
+        Directory.CreateDirectory(HvmcPaths.Root);
+        Directory.CreateDirectory(mountPoint);
+
+        try
+        {
+            await RunMacProcessAsync("hdiutil",
+                new[] { "attach", "-nobrowse", "-readonly", "-mountpoint", mountPoint, dmgPath }, ct);
+
+            var candidates = Directory.GetDirectories(mountPoint, "*.app", SearchOption.TopDirectoryOnly);
+            if (candidates.Length != 1)
+                throw new InvalidOperationException("Het macOS-DMG-bestand bevat niet precies één HVMC-app.");
+
+            await RunMacProcessAsync("ditto", new[] { candidates[0], stagedBundle }, ct);
+            await RunMacProcessAsync("hdiutil", new[] { "detach", mountPoint, "-force" }, ct);
+            Directory.Delete(mountPoint, true);
+            File.Delete(dmgPath);
+
+            await ScheduleMacOsBundleReplacementAsync(stagedBundle, appBundle.FullName);
+        }
+        catch
+        {
+            try { await RunMacProcessAsync("hdiutil", new[] { "detach", mountPoint, "-force" }, CancellationToken.None); } catch { }
+            try { if (Directory.Exists(mountPoint)) Directory.Delete(mountPoint, true); } catch { }
+            try { if (Directory.Exists(stagedBundle)) Directory.Delete(stagedBundle, true); } catch { }
+            throw;
+        }
+    }
+
+    private static async Task RunMacProcessAsync(string fileName, IEnumerable<string> arguments, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo
+        {
+            FileName = fileName,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException($"Kon macOS-hulpprogramma {fileName} niet starten.");
+        var stdout = process.StandardOutput.ReadToEndAsync(ct);
+        var stderr = process.StandardError.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        var error = await stderr;
+        _ = await stdout;
+        if (process.ExitCode != 0)
+            throw new InvalidOperationException($"{fileName} is mislukt: {error}");
+    }
+
+    private async Task ScheduleMacOsBundleReplacementAsync(string sourceBundle, string targetBundle)
+    {
+        var pid = Environment.ProcessId;
+        var scriptPath = Path.Combine(HvmcPaths.Root, $"hvmc-macos-update-{Guid.NewGuid():N}.sh");
+        var backupBundle = targetBundle + ".update-backup";
+        var script = string.Join("\n", new[]
+        {
+            "#!/bin/sh",
+            "set -u",
+            $"PID={EscapeShell(pid.ToString())}",
+            $"SRC={EscapeShell(sourceBundle)}",
+            $"DST={EscapeShell(targetBundle)}",
+            $"BACKUP={EscapeShell(backupBundle)}",
+            "sleep 1",
+            "deadline=$(( $(date +%s) + 45 ))",
+            "while kill -0 \"$PID\" 2>/dev/null && [ \"$(date +%s)\" -lt \"$deadline\" ]; do sleep 0.25; done",
+            "if kill -0 \"$PID\" 2>/dev/null; then exit 1; fi",
+            "if [ -e \"$BACKUP\" ]; then rm -rf -- \"$BACKUP\"; fi",
+            "mv -- \"$DST\" \"$BACKUP\" || exit 1",
+            "if ! mv -- \"$SRC\" \"$DST\"; then mv -- \"$BACKUP\" \"$DST\"; exit 1; fi",
+            "if ! open -a \"$DST\"; then rm -rf -- \"$DST\"; mv -- \"$BACKUP\" \"$DST\"; open -a \"$DST\"; exit 1; fi",
+            "rm -rf -- \"$BACKUP\"",
+            "rm -f -- \"$0\""
+        }) + "\n";
+
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false));
+        File.SetUnixFileMode(scriptPath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "/bin/sh",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { scriptPath }
+        });
+
+        _log.Info("macOS-update gedownload en gecontroleerd. De .app-bundel wordt na afsluiten vervangen en opnieuw geopend.");
         await Task.Delay(250);
         Environment.Exit(0);
     }
