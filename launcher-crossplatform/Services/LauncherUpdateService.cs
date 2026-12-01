@@ -352,8 +352,8 @@ public sealed class LauncherUpdateService
                 "#!/bin/sh",
                 "set -u",
                 $"PID={pid}",
-                $"SRC='{EscapeShell(source)}'",
-                $"DST='{EscapeShell(target)}'",
+                $"SRC={EscapeShell(source)}",
+                $"DST={EscapeShell(target)}",
                 "sleep 1",
                 "deadline=$(( $(date +%s) + 30 ))",
                 @"while kill -0 ""$PID"" 2>/dev/null && [ $(date +%s) -lt $deadline ]; do sleep 0.2; done",
@@ -409,7 +409,7 @@ public sealed class LauncherUpdateService
             ?? throw new InvalidOperationException("De map van de macOS-app kon niet worden bepaald.");
         var id = Guid.NewGuid().ToString("N");
         var mountPoint = Path.Combine(HvmcPaths.Root, $"HVMC-mount-{id}");
-        var stagedBundle = Path.Combine(parent, $".HVMC-update-{id}.app");
+        var stagedBundle = Path.Combine(HvmcPaths.Root, $".HVMC-update-{id}.app");
 
         Directory.CreateDirectory(HvmcPaths.Root);
         Directory.CreateDirectory(mountPoint);
@@ -465,26 +465,49 @@ public sealed class LauncherUpdateService
     private async Task ScheduleMacOsBundleReplacementAsync(string sourceBundle, string targetBundle)
     {
         var pid = Environment.ProcessId;
-        var scriptPath = Path.Combine(HvmcPaths.Root, $"hvmc-macos-update-{Guid.NewGuid():N}.sh");
+        var id = Guid.NewGuid().ToString("N");
+        var scriptPath = Path.Combine(HvmcPaths.Root, $"hvmc-macos-update-{id}.sh");
+        var privilegedPath = Path.Combine(HvmcPaths.Root, $"hvmc-macos-replace-{id}.sh");
         var backupBundle = targetBundle + ".update-backup";
+
+        var privilegedScript = string.Join("\n", new[]
+        {
+            "#!/bin/sh",
+            "set -eu",
+            $"SRC={EscapeShell(sourceBundle)}",
+            $"DST={EscapeShell(targetBundle)}",
+            $"BACKUP={EscapeShell(backupBundle)}",
+            "if [ -e \"$BACKUP\" ]; then rm -rf -- \"$BACKUP\"; fi",
+            "mv -- \"$DST\" \"$BACKUP\"",
+            "if ! mv -- \"$SRC\" \"$DST\"; then mv -- \"$BACKUP\" \"$DST\"; exit 1; fi"
+        }) + "\n";
+        await File.WriteAllTextAsync(privilegedPath, privilegedScript, new UTF8Encoding(false));
+        File.SetUnixFileMode(privilegedPath,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var appleScript = $"do shell script {AppleScriptQuote("/bin/sh " + AppleScriptQuote(privilegedPath))} with administrator privileges";
         var script = string.Join("\n", new[]
         {
             "#!/bin/sh",
             "set -u",
             $"PID={EscapeShell(pid.ToString())}",
-            $"SRC={EscapeShell(sourceBundle)}",
             $"DST={EscapeShell(targetBundle)}",
             $"BACKUP={EscapeShell(backupBundle)}",
+            $"PRIV={EscapeShell(privilegedPath)}",
+            $"APPLE={EscapeShell(appleScript)}",
             "sleep 1",
-            "deadline=$(( $(date +%s) + 45 ))",
+            "deadline=$(( $(date +%s) + 60 ))",
             "while kill -0 \"$PID\" 2>/dev/null && [ \"$(date +%s)\" -lt \"$deadline\" ]; do sleep 0.25; done",
             "if kill -0 \"$PID\" 2>/dev/null; then exit 1; fi",
-            "if [ -e \"$BACKUP\" ]; then rm -rf -- \"$BACKUP\"; fi",
-            "mv -- \"$DST\" \"$BACKUP\" || exit 1",
-            "if ! mv -- \"$SRC\" \"$DST\"; then mv -- \"$BACKUP\" \"$DST\"; exit 1; fi",
-            "if ! open -a \"$DST\"; then rm -rf -- \"$DST\"; mv -- \"$BACKUP\" \"$DST\"; open -a \"$DST\"; exit 1; fi",
-            "rm -rf -- \"$BACKUP\"",
-            "rm -f -- \"$0\""
+            "if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" || exit 1; else /usr/bin/osascript -e \"$APPLE\" || exit 1; fi",
+            "if ! open -a \"$DST\"; then",
+            "  ROLLBACK=\"if [ -e '$DST' ]; then rm -rf -- '$DST'; fi; if [ -e '$BACKUP' ]; then mv -- '$BACKUP' '$DST'; fi\"",
+            "  /usr/bin/osascript -e \"do shell script \\\"$ROLLBACK\\\" with administrator privileges\" >/dev/null 2>&1 || true",
+            "  open -a \"$DST\" || true",
+            "  exit 1",
+            "fi",
+            "if [ -w \"$(dirname \"$DST\")\" ]; then rm -rf -- \"$BACKUP\"; else /usr/bin/osascript -e \"do shell script \\\"rm -rf -- '$BACKUP'\\\" with administrator privileges\" >/dev/null 2>&1 || true; fi",
+            "rm -f -- \"$PRIV\" \"$0\""
         }) + "\n";
 
         await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false));
@@ -499,10 +522,14 @@ public sealed class LauncherUpdateService
             ArgumentList = { scriptPath }
         });
 
-        _log.Info("macOS-update gedownload en gecontroleerd. De .app-bundel wordt na afsluiten vervangen en opnieuw geopend.");
+        _log.Info("macOS-update gedownload en checksum-gecontroleerd. Voor een installatie in Programma's kan macOS om beheerdersrechten vragen.");
         await Task.Delay(250);
         Environment.Exit(0);
     }
+
+    private static string AppleScriptQuote(string value) =>
+        "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 
     private static string Ps(string value) =>
         "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
