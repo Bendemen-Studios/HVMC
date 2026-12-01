@@ -33,6 +33,7 @@ RestartApplications=no
 
 [Files]
 Source: "..\artifacts\HVMCLauncher\HVMC.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
+Source: "..\\artifacts\\UpdateAgent\\HVMC.UpdateAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
 
 [Registry]
 ; Per-user background updater, started automatically at Windows logon.
