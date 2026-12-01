@@ -1,17 +1,23 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Builds an experimental HVMC Android client from a pinned Amethyst source revision.
-# Account-pool authorization and lease injection are included; this is not yet production-ready.
+# Builds the HVMC Android client from a pinned Amethyst source revision.
+# debug is preview-only; release requires a dedicated HVMC signing keystore supplied via environment.
 
 readonly UPSTREAM_URL="https://github.com/AngelAuraMC/Amethyst-Android.git"
 readonly UPSTREAM_COMMIT="9423d6054115767b56de7ed0b83ed18fc1eba3c2"
-readonly APP_ID="nl.bendemen.hvmc.preview"
-readonly APP_LABEL="HVMC Preview"
+readonly APP_ID="nl.bendemen.hvmc"
+readonly APP_LABEL="HVMC"
 
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 AMETHYST_DIR="${AMETHYST_DIR:-${RUNNER_TEMP:-/tmp}/hvmc-amethyst-android}"
-OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/artifacts/chromebook-preview}"
+OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/artifacts/chromebook-${BUILD_VARIANT:-debug}}"
+BUILD_VARIANT="${BUILD_VARIANT:-debug}"
+[[ "$BUILD_VARIANT" == "debug" || "$BUILD_VARIANT" == "release" ]] || fail "BUILD_VARIANT must be debug or release."
+if [[ "$BUILD_VARIANT" == "release" ]]; then
+  [[ -n "${HVMC_KEYSTORE_PATH:-}" && -f "${HVMC_KEYSTORE_PATH}" ]] || fail "HVMC_KEYSTORE_PATH must point to the dedicated HVMC release keystore."
+  [[ -n "${HVMC_KEYSTORE_PASSWORD:-}" && -n "${HVMC_KEY_ALIAS:-}" ]] || fail "HVMC_KEYSTORE_PASSWORD and HVMC_KEY_ALIAS are required for release signing."
+fi
 
 fail() { printf '[HVMC Android] ERROR: %s\n' "$*" >&2; exit 1; }
 info() { printf '[HVMC Android] %s\n' "$*"; }
@@ -153,28 +159,28 @@ PY
 info "Generating Amethyst language resources..."
 (cd "$AMETHYST_DIR" && bash scripts/languagelist_updater.sh)
 
-info "Building the Android preview APK..."
-(cd "$AMETHYST_DIR" && ./gradlew --no-daemon :app_pojavlauncher:assembleDebug)
+info "Building the HVMC Android $BUILD_VARIANT APK..."
+(cd "$AMETHYST_DIR" && ./gradlew --no-daemon ":app_pojavlauncher:assemble${BUILD_VARIANT^}")
 
-APK="$AMETHYST_DIR/app_pojavlauncher/build/outputs/apk/debug/app_pojavlauncher-debug.apk"
+APK="$AMETHYST_DIR/app_pojavlauncher/build/outputs/apk/$BUILD_VARIANT/app_pojavlauncher-$BUILD_VARIANT.apk"
 [[ -s "$APK" ]] || fail "Gradle completed but the expected debug APK was not created."
 
 rm -rf "$OUTPUT_DIR"
 mkdir -p "$OUTPUT_DIR"
-cp "$APK" "$OUTPUT_DIR/HVMC-Chromebook-Preview-debug.apk"
+cp "$APK" "$OUTPUT_DIR/HVMC-Chromebook-$BUILD_VARIANT.apk"
 cp "$AMETHYST_DIR/LICENSE" "$OUTPUT_DIR/AMETHYST-LICENSE-LGPL-3.0.txt"
 
 cat > "$OUTPUT_DIR/BUILD-PROVENANCE.txt" <<EOF
-HVMC Chromebook preview build
-Status: EXPERIMENTAL - NOT FOR SCHOOL/PRODUCTION DEPLOYMENT
+HVMC Chromebook $BUILD_VARIANT build
+Status: $([[ "$BUILD_VARIANT" == "release" ]] && echo "RELEASE-SIGNED - PENDING DEVICE VALIDATION" || echo "EXPERIMENTAL - NOT FOR SCHOOL/PRODUCTION DEPLOYMENT")
 Upstream: $UPSTREAM_URL
 Upstream commit: $UPSTREAM_COMMIT
 Upstream license: GNU LGPL v3
-HVMC application ID: $APP_ID.debug
-Displayed app label: $APP_LABEL (Debug)
-Build type: Android debug build, signed with the upstream debug signing configuration
+HVMC application ID: $APP_ID$([[ "$BUILD_VARIANT" == "debug" ]] && echo ".debug")
+Displayed app label: $APP_LABEL
+Build type: Android $BUILD_VARIANT build
 Source modifications: HVMC launcher icon/name, Android Keystore account-pool client, one-time device authorization, Java runtime preflight, approved modpack sync with Git blob verification, lease-bound Minecraft session injection and heartbeat/release wrapper
-Not implemented: approved in-app update enforcement, production signing, full HVMC-native launcher UI and Chromebook device validation
+Not implemented: approved in-app update enforcement, hiding all upstream configuration surfaces, full Chromebook device validation
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 
