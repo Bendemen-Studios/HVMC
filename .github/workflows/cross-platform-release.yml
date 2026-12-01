@@ -78,10 +78,6 @@ jobs:
             mkdir -p "$APP/Contents/MacOS"
             cp "artifacts/$RID/HVMC" "$APP/Contents/MacOS/HVMC"
             chmod +x "$APP/Contents/MacOS/HVMC"
-            # Ad-hoc signing adds a consistent code signature without an Apple
-            # Developer ID certificate. It does NOT notarize the application.
-            codesign --force --deep --sign - "$APP"
-            codesign --verify --deep --strict "$APP"
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -95,6 +91,10 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
+            # Sign only after Info.plist and every bundle file are in place.
+            # Ad-hoc signing is not Developer ID signing and does not notarize.
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --deep --strict "$APP"
             DMG_ROOT="artifacts/dmg-$RID"
             mkdir -p "$DMG_ROOT"
             cp -R "$APP" "$DMG_ROOT/HVMC School Launcher.app"
