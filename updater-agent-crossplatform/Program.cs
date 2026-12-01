@@ -166,7 +166,8 @@ internal static class Program
             using (p)
             {
                 try {
-                    var runningPath = Path.GetFullPath(p.MainModule!.FileName!);\n                    if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;\n                    if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;\n                }
+                    var runningPath = Path.GetFullPath(p.MainModule!.FileName!);
+                    if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;\n                    if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;\n                }
                 catch { return true; }
             }
         }
