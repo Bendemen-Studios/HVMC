@@ -43,7 +43,7 @@ root = Path(sys.argv[1])
 app_id = sys.argv[2]
 label = sys.argv[3]
 
-gradle = upstream / "app_pojavlauncher/build.gradle"
+gradle = root / "app_pojavlauncher/build.gradle"
 source = gradle.read_text(encoding="utf-8")
 old_package = "org.angelauramc.amethyst"
 if old_package not in source:
