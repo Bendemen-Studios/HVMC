@@ -178,11 +178,6 @@ internal static class Program
         return false;
     }
 
-    private static void Apply(string staged, string asset, Version version)
-    {
-        }
-        return false;
-    }
 
     private static void Apply(string staged, string asset, Version version)
     {
