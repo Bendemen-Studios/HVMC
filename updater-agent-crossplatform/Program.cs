@@ -19,6 +19,7 @@ internal static class Program
         {
             var install = Array.IndexOf(args, "--install");
             var targetIndex = Array.IndexOf(args, "--target");
+            var versionIndex = Array.IndexOf(args, "--version");
             if (targetIndex < 0 || targetIndex + 1 >= args.Length) return 2;
             Target = Path.GetFullPath(args[targetIndex + 1]);
             Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -30,6 +31,8 @@ internal static class Program
 
             if (install >= 0)
             {
+                if (versionIndex >= 0 && versionIndex + 1 < args.Length)
+                    await File.WriteAllTextAsync(Path.Combine(Root, "local-version.txt"), args[versionIndex + 1]);
                 InstallStartup(Target);
                 return 0;
             }
@@ -127,7 +130,7 @@ internal static class Program
             var v = FileVersionInfo.GetVersionInfo(Target).FileVersion;
             if (Version.TryParse(v, out var parsed)) return parsed;
         }
-        var marker = Path.Combine(Path.GetDirectoryName(Target) ?? Root, "version.txt");
+        var marker = Path.Combine(Root, "local-version.txt");
         if (File.Exists(marker) && Version.TryParse(File.ReadAllText(marker).Trim(), out var version)) return version;
         return new Version(0, 0);
     }
@@ -196,6 +199,7 @@ internal static class Program
             catch { if (!Directory.Exists(app)) Directory.Move(backup, app); throw; }
         }
         TryDelete(staged); TryDelete(staged + ".version");
+        File.WriteAllText(Path.Combine(Root, "local-version.txt"), version.ToString(2));
         Log($"Update naar {version} toegepast. Start HVMC opnieuw.");
     }
 
