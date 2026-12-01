@@ -477,36 +477,44 @@ public sealed class LauncherUpdateService
             $"SRC={EscapeShell(sourceBundle)}",
             $"DST={EscapeShell(targetBundle)}",
             $"BACKUP={EscapeShell(backupBundle)}",
-            "if [ -e \"$BACKUP\" ]; then rm -rf -- \"$BACKUP\"; fi",
-            "mv -- \"$DST\" \"$BACKUP\"",
-            "if ! mv -- \"$SRC\" \"$DST\"; then mv -- \"$BACKUP\" \"$DST\"; exit 1; fi"
+            "case \"$1\" in",
+            "  rollback) rm -rf -- \"$DST\"; if [ -e \"$BACKUP\" ]; then mv -- \"$BACKUP\" \"$DST\"; fi ;;",
+            "  cleanup) rm -rf -- \"$BACKUP\" ;;",
+            "  replace) if [ -e \"$BACKUP\" ]; then rm -rf -- \"$BACKUP\"; fi; mv -- \"$DST\" \"$BACKUP\"; if ! mv -- \"$SRC\" \"$DST\"; then mv -- \"$BACKUP\" \"$DST\"; exit 1; fi ;;",
+            "  *) exit 2 ;;",
+            "esac"
         }) + "\n";
         await File.WriteAllTextAsync(privilegedPath, privilegedScript, new UTF8Encoding(false));
         File.SetUnixFileMode(privilegedPath,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
-        var appleScript = $"do shell script {AppleScriptQuote("/bin/sh " + AppleScriptQuote(privilegedPath))} with administrator privileges";
+        string AppleCommand(string action) =>
+            $"do shell script {AppleScriptQuote("/bin/sh " + AppleScriptQuote(privilegedPath) + " " + action)} with administrator privileges";
+
+        var appleReplace = AppleCommand("replace");
+        var appleRollback = AppleCommand("rollback");
+        var appleCleanup = AppleCommand("cleanup");
         var script = string.Join("\n", new[]
         {
             "#!/bin/sh",
             "set -u",
             $"PID={EscapeShell(pid.ToString())}",
             $"DST={EscapeShell(targetBundle)}",
-            $"BACKUP={EscapeShell(backupBundle)}",
             $"PRIV={EscapeShell(privilegedPath)}",
-            $"APPLE={EscapeShell(appleScript)}",
+            $"APPLE_REPLACE={EscapeShell(appleReplace)}",
+            $"APPLE_ROLLBACK={EscapeShell(appleRollback)}",
+            $"APPLE_CLEANUP={EscapeShell(appleCleanup)}",
             "sleep 1",
             "deadline=$(( $(date +%s) + 60 ))",
             "while kill -0 \"$PID\" 2>/dev/null && [ \"$(date +%s)\" -lt \"$deadline\" ]; do sleep 0.25; done",
             "if kill -0 \"$PID\" 2>/dev/null; then exit 1; fi",
-            "if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" || exit 1; else /usr/bin/osascript -e \"$APPLE\" || exit 1; fi",
+            "if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" replace || exit 1; else /usr/bin/osascript -e \"$APPLE_REPLACE\" || exit 1; fi",
             "if ! open -a \"$DST\"; then",
-            "  ROLLBACK=\"if [ -e '$DST' ]; then rm -rf -- '$DST'; fi; if [ -e '$BACKUP' ]; then mv -- '$BACKUP' '$DST'; fi\"",
-            "  /usr/bin/osascript -e \"do shell script \\\"$ROLLBACK\\\" with administrator privileges\" >/dev/null 2>&1 || true",
+            "  if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" rollback; else /usr/bin/osascript -e \"$APPLE_ROLLBACK\" >/dev/null 2>&1 || true; fi",
             "  open -a \"$DST\" || true",
             "  exit 1",
             "fi",
-            "if [ -w \"$(dirname \"$DST\")\" ]; then rm -rf -- \"$BACKUP\"; else /usr/bin/osascript -e \"do shell script \\\"rm -rf -- '$BACKUP'\\\" with administrator privileges\" >/dev/null 2>&1 || true; fi",
+            "if [ -w \"$(dirname \"$DST\")\" ]; then /bin/sh \"$PRIV\" cleanup; else /usr/bin/osascript -e \"$APPLE_CLEANUP\" >/dev/null 2>&1 || true; fi",
             "rm -f -- \"$PRIV\" \"$0\""
         }) + "\n";
 
