@@ -43,7 +43,7 @@ root = Path(sys.argv[1])
 app_id = sys.argv[2]
 label = sys.argv[3]
 
-gradle = root / "app_pojavlauncher/build.gradle"
+gradle = upstream / "app_pojavlauncher/build.gradle"
 source = gradle.read_text(encoding="utf-8")
 old_package = "org.angelauramc.amethyst"
 if old_package not in source:
@@ -175,7 +175,7 @@ HVMC application ID: $APP_ID.debug
 Displayed app label: $APP_LABEL (Debug)
 Build type: Android debug build, signed with the upstream debug signing configuration
 Source modifications: HVMC launcher icon/name, Android Keystore account-pool client, one-time device authorization, Java runtime preflight, approved modpack sync with Git blob verification, lease-bound Minecraft session injection and heartbeat/release wrapper
-Not implemented: approved in-app update enforcement, production signing, full HVMC-native launcher UI and Chromebook device validation
+Not implemented: production signing, full HVMC-native launcher UI and Chromebook device validation. Google Play In-App Updates are integrated for Play-installed packages; Managed Google Play remains the school fleet update channel.
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 
