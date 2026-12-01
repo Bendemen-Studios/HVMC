@@ -78,6 +78,10 @@ jobs:
             mkdir -p "$APP/Contents/MacOS"
             cp "artifacts/$RID/HVMC" "$APP/Contents/MacOS/HVMC"
             chmod +x "$APP/Contents/MacOS/HVMC"
+            # Ad-hoc signing adds a consistent code signature without an Apple
+            # Developer ID certificate. It does NOT notarize the application.
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --deep --strict "$APP"
             cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,8 +95,30 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
+            DMG_ROOT="artifacts/dmg-$RID"
+            mkdir -p "$DMG_ROOT"
+            cp -R "$APP" "$DMG_ROOT/HVMC School Launcher.app"
+            cat > "$DMG_ROOT/LEES-MIJ.txt" <<'GUIDE'
+          HVMC SCHOOL LAUNCHER - macOS INSTALLATIE
+
+          Deze build is niet ondertekend met een betaald Apple Developer ID-certificaat
+          en is niet door Apple genotariseerd.
+
+          INSTALLEREN
+          1. Sleep "HVMC School Launcher.app" naar Programma's (Applications).
+          2. Open de app via Finder.
+          3. Als macOS de app blokkeert: klik met de rechtermuisknop op de app in
+             Programma's en kies Open. Bevestig daarna nogmaals Open.
+          4. Als die optie niet verschijnt: ga direct na de geblokkeerde start naar
+             Systeeminstellingen > Privacy en beveiliging en kies Open toch,
+             indien macOS deze optie aanbiedt.
+
+          Dit is een bewuste keuze voor een build zonder Developer ID/notarization.
+          Installeer HVMC alleen wanneer je het DMG-bestand via het officiële HVMC-kanaal
+          hebt verkregen. Op beheerde school-Macs kan de systeembeheerder dit blokkeren.
+          GUIDE
             if [[ "$RID" == "osx-x64" ]]; then ASSET="HVMC-macos-intel.dmg"; else ASSET="HVMC-macos-apple-silicon.dmg"; fi
-            hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO "$ASSET"
+            hdiutil create -volname "HVMC" -srcfolder "$DMG_ROOT" -ov -format UDZO "$ASSET"
           done
       - uses: actions/upload-artifact@v4
         with:
