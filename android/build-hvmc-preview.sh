@@ -192,5 +192,5 @@ Not implemented: approved in-app update enforcement, hiding all upstream configu
 Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
 EOF
 
-(cd "$OUTPUT_DIR" && sha256sum HVMC-Chromebook-Preview-debug.apk > SHA256SUMS.txt)
+(cd "$OUTPUT_DIR" && sha256sum "HVMC-Chromebook-$BUILD_VARIANT.apk" > SHA256SUMS.txt)
 info "Preview artifact created: $OUTPUT_DIR"
