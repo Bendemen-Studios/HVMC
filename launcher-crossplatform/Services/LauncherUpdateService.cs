@@ -86,12 +86,6 @@ public sealed class LauncherUpdateService
         else
             _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
-if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Architecture.X64)
-        {
-            _log.Info("Automatische Linux-updates zijn momenteel alleen beschikbaar voor x86_64.");
-            return false;
-        }
-
         var tag = approved.SourceRef;
         var asset = GetAssetName();
         var url = $"https://github.com/{Repo}/releases/download/{Uri.EscapeDataString(tag)}/{asset}";
@@ -147,6 +141,7 @@ if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture != Archi
                 var replacement = Directory.GetFiles(extractDirectory, "HVMC", SearchOption.AllDirectories).FirstOrDefault();
                 if (replacement is null)
                     throw new InvalidOperationException("De Linux ARM64-release bevat geen HVMC-uitvoerbaar bestand.");
+                File.Delete(temp);
                 await ScheduleReplacementAsync(replacement, currentPath, extractDirectory);
                 return true;
             }
