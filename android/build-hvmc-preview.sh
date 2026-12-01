@@ -9,18 +9,18 @@ readonly UPSTREAM_COMMIT="9423d6054115767b56de7ed0b83ed18fc1eba3c2"
 readonly APP_ID="nl.bendemen.hvmc"
 readonly APP_LABEL="HVMC"
 
+fail() { printf '[HVMC Android] ERROR: %s\\n' "$*" >&2; exit 1; }
+info() { printf '[HVMC Android] %s\\n' "$*"; }
+
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 AMETHYST_DIR="${AMETHYST_DIR:-${RUNNER_TEMP:-/tmp}/hvmc-amethyst-android}"
-OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/artifacts/chromebook-${BUILD_VARIANT:-debug}}"
 BUILD_VARIANT="${BUILD_VARIANT:-debug}"
+OUTPUT_DIR="${OUTPUT_DIR:-${ROOT_DIR}/artifacts/chromebook-$BUILD_VARIANT}"
 [[ "$BUILD_VARIANT" == "debug" || "$BUILD_VARIANT" == "release" ]] || fail "BUILD_VARIANT must be debug or release."
 if [[ "$BUILD_VARIANT" == "release" ]]; then
   [[ -n "${HVMC_KEYSTORE_PATH:-}" && -f "${HVMC_KEYSTORE_PATH}" ]] || fail "HVMC_KEYSTORE_PATH must point to the dedicated HVMC release keystore."
   [[ -n "${HVMC_KEYSTORE_PASSWORD:-}" && -n "${HVMC_KEY_ALIAS:-}" ]] || fail "HVMC_KEYSTORE_PASSWORD and HVMC_KEY_ALIAS are required for release signing."
 fi
-
-fail() { printf '[HVMC Android] ERROR: %s\n' "$*" >&2; exit 1; }
-info() { printf '[HVMC Android] %s\n' "$*"; }
 
 if [[ ! -d "$AMETHYST_DIR/.git" ]]; then
   rm -rf "$AMETHYST_DIR"
