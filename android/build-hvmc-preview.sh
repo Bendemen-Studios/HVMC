@@ -120,7 +120,7 @@ main_activity.write_text(source, encoding="utf-8")
 
 # Add Play's official in-app update client. Production updates must be distributed
 # with the same signing key through Managed Google Play.
-gradle = root / "app_pojavlauncher/build.gradle"
+gradle = upstream / "app_pojavlauncher/build.gradle"
 build = gradle.read_text(encoding="utf-8")
 dependency = "    implementation 'com.google.android.play:app-update:2.1.0'"
 if dependency not in build:
