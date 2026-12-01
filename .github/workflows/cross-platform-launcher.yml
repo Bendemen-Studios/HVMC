@@ -2,7 +2,7 @@ name: Cross-platform launcher CI
 
 "on":
   push:
-    branches: [cross-platform-development]
+    branches: [main, cross-platform-development]
   pull_request:
     branches: [main]
   workflow_dispatch:
