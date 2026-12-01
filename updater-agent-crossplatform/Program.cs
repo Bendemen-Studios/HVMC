@@ -71,7 +71,7 @@ internal static class Program
             var plist = Path.Combine(dir, "nl.bendemen.hvmc.update-agent.plist");
             var xml = $"""<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>nl.bendemen.hvmc.update-agent</string><key>ProgramArguments</key><array><string>{Xml(stable)}</string><string>--target</string><string>{Xml(target)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>""";
             File.WriteAllText(plist, xml);
-            Run("launchctl", "bootstrap", "gui/" + Environment.UserName, plist);
+            Run("launchctl", "load", "-w", plist);
         }
         else if (OperatingSystem.IsLinux())
         {
@@ -87,7 +87,7 @@ internal static class Program
 
     private static async Task CheckAsync()
     {
-        if (!File.Exists(Target)) { Log("Doelbestand bestaat niet: " + Target); return; }
+        if (!(File.Exists(Target) || (OperatingSystem.IsMacOS() && Directory.Exists(Target)))) { Log("Doelbestand bestaat niet: " + Target); return; }
         using var response = await Http.GetAsync(Api);
         if (!response.IsSuccessStatusCode) { Log($"Release API HTTP {(int)response.StatusCode}"); return; }
         using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -160,12 +160,12 @@ internal static class Program
 
     private static bool IsRunning()
     {
-        var name = OperatingSystem.IsMacOS() ? "HVMC" : Path.GetFileNameWithoutExtension(Target);
+        var name = "HVMC";
         foreach (var p in Process.GetProcessesByName(name))
         {
             using (p)
             {
-                try { if (Path.GetFullPath(p.MainModule!.FileName!).Equals(Target, StringComparison.OrdinalIgnoreCase)) return true; }
+                try {\n                    var runningPath = Path.GetFullPath(p.MainModule!.FileName!);\n                    if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;\n                    if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;\n                }
                 catch { return true; }
             }
         }
