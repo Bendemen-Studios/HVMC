@@ -118,7 +118,7 @@ async function loadReleases(){try{
   const channelItems=allItems.filter(x=>x.channel===$('releaseChannel').value);
   if($('releaseChannel').value==='modpack'){
     renderModpackHistoryTabs(channelItems);
-    const items=channelItems.filter(x=>x.contentFolder===selectedModpackHistoryFolder).filter(x=>!query||[x.version,x.sourceRef,x.notes,x.status,x.createdAt].some(v=>String(v||'').toLowerCase().includes(query)));
+    const items=channelItems.filter(x=>query||x.contentFolder===selectedModpackHistoryFolder).filter(x=>!query||[x.version,x.contentFolder,x.sourceRef,x.notes,x.status,x.createdAt].some(v=>String(v||'').toLowerCase().includes(query)));
     const ordered=[...items].sort((a,b)=>new Date(b.createdAt||0)-new Date(a.createdAt||0));
     const visibleReleases=query?ordered:ordered.slice(0,3);
     $('releaseGrid').innerHTML=visibleReleases.map((x,index)=>{
@@ -132,7 +132,7 @@ async function loadReleases(){try{
     const items=query?filtered:filtered.slice(0,5);
     $('releaseGrid').innerHTML=items.map(x=>{const active=current.get(x.channel)===x.id;return '<article class="card"><div class="cardtop"><div class="slot">Launcher v'+esc(x.version)+'</div><span class="pill '+(active?'free':x.status==='pending'?'off':'busy')+'">'+esc(releaseStatus(x.status))+'</span></div><div class="meta">GitHub-map: content/'+esc(x.contentFolder||'')+'<br>Aangemaakt: '+esc(formatReleaseDate(x.createdAt))+'<br>Door: '+esc(x.createdBy)+'<br>'+(x.publishedAt?'Gepubliceerd: '+esc(formatReleaseDate(x.publishedAt))+'<br>':'')+esc(x.notes||'Geen opmerkingen.')+'</div><div class="actions">'+((x.status==='pending'||x.status==='superseded')?'<button onclick="publishRelease('+x.id+')">'+(active?'Huidige versie':'Instellen als huidige versie')+'</button>':'')+(x.status==='pending'?'<button class="danger" onclick="rejectRelease('+x.id+')">Afkeuren</button>':'')+'</div></article>'}).join('')||'<div class="msg">Geen releases gevonden. Gebruik GitHub ophalen om versies te importeren.</div>';
   }
-  $('releaseMsg').innerHTML='<span class="ok">Releaseoverzicht bijgewerkt.</span>';
+  $('releaseMsg').innerHTML='<span class="ok">'+(query?'Zoekresultaten in de volledige releasegeschiedenis.':'Releaseoverzicht bijgewerkt: de 3 nieuwste versies worden getoond. Zoek om oudere versies te vinden.')+'</span>';
 }catch(e){$('releaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}}
 
 let selectedGithubModpackFolder='26.3';
@@ -150,9 +150,9 @@ function selectGithubModpackFolder(folder){selectedGithubModpackFolder=folder;re
 function renderGithubReleaseCards(){
   const channel=$('releaseChannel').value;
   renderGithubModpackTabs();
-  let entries=githubCandidates.map((item,index)=>({item,index})).filter(({item})=>channel!=='modpack'||item.contentFolder===selectedGithubModpackFolder);
+  const searchActive=Boolean(($('githubReleaseSearch').value||'').trim()||$('githubAgeFilter').value||$('githubDateFrom').value);\n  let entries=githubCandidates.map((item,index)=>({item,index})).filter(({item})=>channel!=='modpack'||searchActive||item.contentFolder===selectedGithubModpackFolder);
   entries.sort((a,b)=>new Date(b.item.publishedAt||0)-new Date(a.item.publishedAt||0));
-  const searchActive=Boolean(($('githubReleaseSearch').value||'').trim()||$('githubAgeFilter').value||$('githubDateFrom').value);
+
   if(!searchActive)entries=entries.slice(0,3);
   $('githubReleaseGrid').innerHTML=entries.map(({item:x,index:i},n)=>'<article class="github-card"><div class="cardtop"><div class="slot">'+esc(channel==='launcher'?'Launcher v'+x.version:'Map content/'+x.contentFolder)+'</div><span class="pill off">'+esc(x.minecraftVersion?'MC '+x.minecraftVersion:'GitHub')+'</span></div><div class="meta" title="'+esc(x.notes||'Geen release notes.')+'"><strong>'+esc(formatReleaseDate(x.publishedAt))+'</strong><br>'+(channel==='modpack'?'GitHub-map: content/'+esc(x.contentFolder):'GitHub-release: '+esc(x.sourceRef))+'<br>'+esc(x.notes||'Geen release notes.')+'</div><div class="actions"><button onclick="selectGithubRelease('+i+')">Instellen als huidige versie</button><a href="'+esc(x.url||'#')+'" target="_blank" rel="noopener">GitHub</a></div></article>').join('')||'<div class="msg">Geen geschikte GitHub-mappen gevonden binnen de gekozen filters.</div>';
 }
@@ -167,7 +167,7 @@ async function loadGithubReleases(){
     const data=await api('/v1/admin/releases/github?'+params.toString());
     githubCandidates=data.items||[];
     renderGithubReleaseCards();
-    $('githubReleaseMsg').textContent=githubCandidates.length+' GitHub-versies gevonden met de gekozen filters.';
+    $('githubReleaseMsg').textContent=githubCandidates.length+' GitHub-versies gevonden. '+(query?'Zoekresultaten worden volledig getoond.':'Standaard worden de 3 nieuwste getoond; zoek om oudere versies te vinden.');
   }catch(e){$('githubReleaseMsg').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
   finally{$('githubPullBtn').disabled=false}
 }
