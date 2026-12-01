@@ -79,8 +79,10 @@ public sealed class LauncherUpdateService
         if (remote.Major == current.Major && remote.Minor == current.Minor)
             return false;
 
-        if (remote.Major < current.Major || (remote.Major == current.Major && remote.Minor < current.Minor))
-            _log.Info($"Goedgekeurde downgrade geselecteerd: v{current} -> v{remote}.");
+        var isDowngrade = remote.Major < current.Major ||
+            (remote.Major == current.Major && remote.Minor < current.Minor);
+        if (isDowngrade)
+            _log.Info($"Goedgekeurde downgrade geselecteerd: v{current} -> v{remote}. De launcher wordt na vervanging automatisch opnieuw gestart.");
         else
             _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
@@ -276,6 +278,7 @@ public sealed class LauncherUpdateService
                 $"$TargetPath = {Ps(target)}",
                 $"$BackupPath = {Ps(backup)}",
                 $"$ScriptPath = {Ps(scriptPath)}",
+                "$WorkingDirectory = Split-Path -Parent $TargetPath",
                 "try {",
                 "  Start-Sleep -Milliseconds 1000",
                 "  $deadline = (Get-Date).AddSeconds(30)",
@@ -287,10 +290,10 @@ public sealed class LauncherUpdateService
                 "  if (-not (Test-Path -LiteralPath $TargetPath)) { throw 'Nieuwe HVMC-launcher is na vervangen niet gevonden.' }",
                 "  $replaced = $true",
                 "  Remove-Item -LiteralPath $BackupPath -Force -ErrorAction SilentlyContinue",
-                "  Start-Process -FilePath $TargetPath",
+                "  Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory",
                 "} catch {",
                 "  try { if (-not (Test-Path -LiteralPath $TargetPath) -and (Test-Path -LiteralPath $BackupPath)) { Move-Item -LiteralPath $BackupPath -Destination $TargetPath -Force -ErrorAction SilentlyContinue } } catch {}",
-                "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath } } catch {}",
+                "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory } } catch {}",
                 "} finally {",
                 "  try { if (Test-Path -LiteralPath $SourcePath) { Remove-Item -LiteralPath $SourcePath -Force -ErrorAction SilentlyContinue } } catch {}",
                 "  Start-Sleep -Milliseconds 300",
@@ -342,6 +345,7 @@ public sealed class LauncherUpdateService
                 @"chmod +x -- ""$DST""",
                 cleanup,
                 @"rm -f -- ""$0""",
+                @"cd ""$(dirname ""$DST"")""",
                 @"nohup ""$DST"" >/dev/null 2>&1 &"
             }) + Environment.NewLine;
 
