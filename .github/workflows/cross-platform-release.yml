@@ -44,10 +44,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Windows publish failed." }
           if (-not (Test-Path artifacts/windows/HVMC.exe)) { throw "HVMC.exe missing." }
           Copy-Item artifacts/windows/HVMC.exe HVMC-windows-x64.exe
-      - name: Sign Windows executable with Bendemen certificate
-        if: ${{ env.WINDOWS_SIGNING_PFX_BASE64 != '' && env.WINDOWS_SIGNING_PASSWORD != '' }}
+      - name: Sign Windows executable with Bendemen certificate (when configured)
         shell: pwsh
         run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PASSWORD)) {
+            Write-Warning "Windows release is unsigned: configure WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PASSWORD in GitHub Actions secrets."
+            exit 0
+          }
           $pfxPath = Join-Path $env:RUNNER_TEMP "hvmc-code-signing.pfx"
           try {
             [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_PFX_BASE64))
@@ -63,10 +66,6 @@ jobs:
           finally {
             Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
           }
-      - name: Warn when Windows signing secrets are not configured
-        if: ${{ env.WINDOWS_SIGNING_PFX_BASE64 == '' || env.WINDOWS_SIGNING_PASSWORD == '' }}
-        shell: pwsh
-        run: Write-Warning "Windows release is unsigned: configure WINDOWS_SIGNING_PFX_BASE64 and WINDOWS_SIGNING_PASSWORD in GitHub Actions secrets."
       - uses: actions/upload-artifact@v4
         with:
           name: HVMC-windows-x64.exe
