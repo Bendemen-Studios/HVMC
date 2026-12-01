@@ -55,6 +55,10 @@ old_package = "org.angelauramc.amethyst"
 if old_package not in source:
     raise SystemExit("Pinned Amethyst build.gradle no longer contains the expected application ID.")
 source = source.replace(old_package, app_id)
+source = source.replace("org.angelauramc.amethyst.scoped.gamefolder.debug", f"{app_id}.scoped.gamefolder.debug")
+source = source.replace("org.angelauramc.amethyst.scoped.controlfolder.debug", f"{app_id}.scoped.controlfolder.debug")
+source = source.replace("org.angelauramc.amethyst.scoped.gamefolder", f"{app_id}.scoped.gamefolder")
+source = source.replace("org.angelauramc.amethyst.scoped.controlfolder", f"{app_id}.scoped.controlfolder")
 
 replacements = {
     'resValue "string", "app_name", "Amethyst (Debug)"': f'resValue "string", "app_name", "{label} (Debug)"',
