@@ -73,7 +73,7 @@ public partial class MainWindow : Window
                     target = marker >= 0 ? processPath[..(marker + 4)] : processPath;
                 }
             }
-            if (string.IsNullOrWhiteSpace(target) || !File.Exists(agent) || !File.Exists(target))
+            if (string.IsNullOrWhiteSpace(target) || !File.Exists(agent) || !(File.Exists(target) || (OperatingSystem.IsMacOS() && Directory.Exists(target))))
             {
                 _log.Info("Background update agent wordt niet geregistreerd: agent of installatiedoel ontbreekt.");
                 return;
