@@ -966,13 +966,21 @@ public partial class MainWindow : Window
             // Never install an asset whose embedded version differs from the
             // centrally pinned release. This prevents downgrade/upgrade loops
             // when a GitHub tag accidentally points at a stale executable.
-            var downloadedAssemblyVersion = System.Reflection.AssemblyName.GetAssemblyName(temp).Version;
-            if (downloadedAssemblyVersion is null ||
-                downloadedAssemblyVersion.Major != remoteVersion.Major ||
-                downloadedAssemblyVersion.Minor != remoteVersion.Minor)
+            // The Windows launcher is published as a .NET single-file executable.
+            // AssemblyName.GetAssemblyName cannot read managed metadata from the
+            // native single-file host and throws "PE image does not have metadata".
+            // Read the embedded Windows version resource instead; it is populated
+            // from FileVersion in the launcher project and works for single-file EXEs.
+            var downloadedFileVersionText = FileVersionInfo.GetVersionInfo(temp).FileVersion;
+            var downloadedFileVersion = Version.TryParse(downloadedFileVersionText, out var parsedFileVersion)
+                ? parsedFileVersion
+                : null;
+            if (downloadedFileVersion is null ||
+                downloadedFileVersion.Major != remoteVersion.Major ||
+                downloadedFileVersion.Minor != remoteVersion.Minor)
             {
                 throw new InvalidOperationException(
-                    $"Release {tag} bevat launcher-versie {downloadedAssemblyVersion?.ToString(3) ?? "onbekend"}. " +
+                    $"Release {tag} bevat launcher-versie {downloadedFileVersion?.ToString(3) ?? downloadedFileVersionText ?? "onbekend"}. " +
                     $"De geselecteerde versie is {remoteVersion.Major}.{remoteVersion.Minor}. " +
                     "De bestaande launcher blijft behouden om een update-/downgradeloop te voorkomen.");
             }
