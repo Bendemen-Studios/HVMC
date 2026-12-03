@@ -108,14 +108,23 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
-          hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-intel.dmg
+          # Always create the ZIP first: it does not need a mounted disk image and
+          # remains usable even when the hosted Intel runner runs low on disk space.
           ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-intel.zip
+          test -s HVMC-macos-intel.zip
+          # DMG is a convenience installer. Do not fail the whole Intel build if
+          # hdiutil exhausts the limited temporary disk space on a standard runner.
+          if ! hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-intel.dmg; then
+            echo "::warning::Intel DMG creation failed; publishing the ZIP package instead."
+            rm -f HVMC-macos-intel.dmg
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           files: |
             HVMC-macos-intel.dmg
             HVMC-macos-intel.zip
+          fail_on_unmatched_files: false
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
