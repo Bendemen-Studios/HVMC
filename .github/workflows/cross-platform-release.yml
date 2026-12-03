@@ -54,7 +54,7 @@ jobs:
 
   macos-intel:
     name: Build macOS Intel DMG
-    runs-on: macos-14
+    runs-on: macos-15-intel
     steps:
       - name: Resolve release tag
         id: release
@@ -112,7 +112,7 @@ jobs:
 
   macos-apple-silicon:
     name: Build macOS Apple Silicon DMG
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - name: Resolve release tag
         id: release
