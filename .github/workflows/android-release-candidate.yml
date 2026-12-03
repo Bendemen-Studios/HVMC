@@ -59,12 +59,18 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
           set -o pipefail
+          # Android 17 is published as android-37.0, while AGP 9.3.1
+          # resolves compileSdk 37 against the legacy android-37 directory.
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
-            "platforms;android-37" \
+            "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "ndk;27.3.13750724" \
             "cmake;3.22.1"
           test -d "$ANDROID_HOME/platform-tools"
+          test -d "$ANDROID_HOME/platforms/android-37.0"
+          if [[ ! -e "$ANDROID_HOME/platforms/android-37" ]]; then
+            ln -s android-37.0 "$ANDROID_HOME/platforms/android-37"
+          fi
           test -d "$ANDROID_HOME/platforms/android-37"
           test -d "$ANDROID_HOME/ndk/27.3.13750724"
           java -version
