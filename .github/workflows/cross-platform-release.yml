@@ -282,8 +282,9 @@ jobs:
         shell: bash
         run: |
           test -s "$OUTPUT_DIR/HVMC-Chromebook-Preview-debug.apk"
+          cp "$OUTPUT_DIR/HVMC-Chromebook-Preview-debug.apk" "$OUTPUT_DIR/HVMC-ChromeOS-Android-Preview.apk"
           cd "$OUTPUT_DIR"
-          sha256sum HVMC-Chromebook-Preview-debug.apk > SHA256SUMS.txt
+          sha256sum HVMC-ChromeOS-Android-Preview.apk > SHA256SUMS.txt
       - name: Attach ChromeOS/Android preview
         uses: softprops/action-gh-release@v2
         with:
