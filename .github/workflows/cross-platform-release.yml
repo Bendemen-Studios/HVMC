@@ -6,16 +6,17 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Existing GitHub release tag to build assets for, for example v3.82"
+        description: "Existing GitHub release tag, for example v3.95"
         required: true
         type: string
 
 permissions:
   contents: write
 
+# Each platform publishes its own assets. A macOS failure can no longer block Linux/Android.
 jobs:
   windows:
-    name: Build Windows executable
+    name: Build Windows x64
     runs-on: windows-latest
     steps:
       - name: Resolve release tag
@@ -34,20 +35,21 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Publish Windows executable
+      - name: Publish
         shell: pwsh
         run: |
           dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/windows
           if ($LASTEXITCODE -ne 0) { throw "Windows publish failed." }
-          if (-not (Test-Path artifacts/windows/HVMC.exe)) { throw "HVMC.exe missing." }
           Copy-Item artifacts/windows/HVMC.exe HVMC-windows-x64.exe
-      - uses: actions/upload-artifact@v4
+      - uses: softprops/action-gh-release@v2
         with:
-          name: HVMC-windows-x64.exe
-          path: HVMC-windows-x64.exe
+          tag_name: ${{ steps.release.outputs.tag }}
+          files: HVMC-windows-x64.exe
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
-  macos:
-    name: Build macOS disk images
+  macos-intel:
+    name: Build macOS Intel DMG
     runs-on: macos-14
     steps:
       - name: Resolve release tag
@@ -66,23 +68,21 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build macOS DMGs
+      - name: Publish and package Intel app
         shell: bash
         run: |
           VERSION="${{ steps.release.outputs.tag }}"
           VERSION="${VERSION#v}"
-          for RID in osx-x64 osx-arm64; do
-            dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "artifacts/$RID"
-            dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r "$RID" --self-contained true -p:PublishSingleFile=true -o "artifacts/agent-$RID"
-            test -f "artifacts/$RID/HVMC"
-            test -f "artifacts/agent-$RID/HVMC.UpdateAgent"
-            APP="artifacts/HVMC-$RID.app"
-            mkdir -p "$APP/Contents/MacOS"
-            cp "artifacts/$RID/HVMC" "$APP/Contents/MacOS/HVMC"
-            cp "artifacts/agent-$RID/HVMC.UpdateAgent" "$APP/Contents/MacOS/HVMC.UpdateAgent"
-            chmod +x "$APP/Contents/MacOS/HVMC.UpdateAgent"
-            chmod +x "$APP/Contents/MacOS/HVMC"
-            cat > "$APP/Contents/Info.plist" <<EOF
+          dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/app
+          dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/agent
+          test -s artifacts/app/HVMC
+          test -s artifacts/agent/HVMC.UpdateAgent
+          APP="HVMC-macos-intel.app"
+          mkdir -p "$APP/Contents/MacOS"
+          cp artifacts/app/HVMC "$APP/Contents/MacOS/HVMC"
+          cp artifacts/agent/HVMC.UpdateAgent "$APP/Contents/MacOS/HVMC.UpdateAgent"
+          chmod +x "$APP/Contents/MacOS/"*
+          cat > "$APP/Contents/Info.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
@@ -95,25 +95,77 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
-            if [[ "$RID" == "osx-x64" ]]; then
-              ASSET="HVMC-macos-intel.dmg"
-              ZIP="HVMC-macos-intel.zip"
-            else
-              ASSET="HVMC-macos-apple-silicon.dmg"
-              ZIP="HVMC-macos-apple-silicon.zip"
-            fi
-            hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO "$ASSET"
-            ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-          done
-      - uses: actions/upload-artifact@v4
+          hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-intel.dmg
+          ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-intel.zip
+      - uses: softprops/action-gh-release@v2
         with:
-          name: macos-dmg-assets
-          path: |
-            HVMC-macos-*.dmg
-            HVMC-macos-*.zip
+          tag_name: ${{ steps.release.outputs.tag }}
+          files: |
+            HVMC-macos-intel.dmg
+            HVMC-macos-intel.zip
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  macos-apple-silicon:
+    name: Build macOS Apple Silicon DMG
+    runs-on: macos-14
+    steps:
+      - name: Resolve release tag
+        id: release
+        shell: bash
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and package Apple Silicon app
+        shell: bash
+        run: |
+          VERSION="${{ steps.release.outputs.tag }}"
+          VERSION="${VERSION#v}"
+          dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/app
+          dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -o artifacts/agent
+          test -s artifacts/app/HVMC
+          test -s artifacts/agent/HVMC.UpdateAgent
+          APP="HVMC-macos-apple-silicon.app"
+          mkdir -p "$APP/Contents/MacOS"
+          cp artifacts/app/HVMC "$APP/Contents/MacOS/HVMC"
+          cp artifacts/agent/HVMC.UpdateAgent "$APP/Contents/MacOS/HVMC.UpdateAgent"
+          chmod +x "$APP/Contents/MacOS/"*
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleExecutable</key><string>HVMC</string>
+            <key>CFBundleIdentifier</key><string>nl.hvmc.launcher</string>
+            <key>CFBundleName</key><string>HVMC School Launcher</string>
+            <key>CFBundleDisplayName</key><string>HVMC School Launcher</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>$VERSION.0</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+          </dict></plist>
+          EOF
+          hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-apple-silicon.dmg
+          ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-apple-silicon.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release.outputs.tag }}
+          files: |
+            HVMC-macos-apple-silicon.dmg
+            HVMC-macos-apple-silicon.zip
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   linux:
-    name: Build Linux AppImage
+    name: Build Linux x64 AppImage
     runs-on: ubuntu-22.04
     steps:
       - name: Resolve release tag
@@ -137,18 +189,17 @@ jobs:
         run: |
           dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/publish
           dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/agent
-          test -f artifacts/publish/HVMC
-          test -f artifacts/agent/HVMC.UpdateAgent
+          test -s artifacts/publish/HVMC
+          test -s artifacts/agent/HVMC.UpdateAgent
           APPDIR="$PWD/artifacts/AppDir"
           mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/icons/hicolor/scalable/apps"
           cp artifacts/publish/HVMC "$APPDIR/usr/bin/HVMC"
           cp artifacts/agent/HVMC.UpdateAgent "$APPDIR/usr/bin/HVMC.UpdateAgent"
-          chmod +x "$APPDIR/usr/bin/HVMC" "$APPDIR/usr/bin/HVMC.UpdateAgent"
+          chmod +x "$APPDIR/usr/bin/"*
           cat > "$APPDIR/AppRun" <<'EOF'
           #!/bin/sh
           HERE="$(dirname "$(readlink -f "$0")")"
           export APPDIR="$HERE"
-          export APPIMAGE="${APPIMAGE:-$ARGV0}"
           exec "$HERE/usr/bin/HVMC" "$@"
           EOF
           chmod +x "$APPDIR/AppRun"
@@ -168,17 +219,22 @@ jobs:
           ln -s usr/share/icons/hicolor/scalable/apps/hvmc.svg "$APPDIR/hvmc.svg"
           curl -fL https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage -o appimagetool
           chmod +x appimagetool
-          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" "HVMC-linux-x86_64.AppImage"
+          ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" HVMC-linux-x86_64.AppImage
           test -s HVMC-linux-x86_64.AppImage
-      - uses: actions/upload-artifact@v4
+      - uses: softprops/action-gh-release@v2
         with:
-          name: HVMC-linux-x86_64.AppImage
-          path: HVMC-linux-x86_64.AppImage
+          tag_name: ${{ steps.release.outputs.tag }}
+          files: HVMC-linux-x86_64.AppImage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
-  publish:
-    name: Attach native installers to GitHub release
-    needs: [windows, macos, linux]
-    runs-on: ubuntu-latest
+  chromeos-android:
+    name: Build ChromeOS Android preview APK
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      AMETHYST_DIR: ${{ github.workspace }}/.tmp/hvmc-amethyst-android
+      OUTPUT_DIR: ${{ github.workspace }}/artifacts/chromeos-android
     steps:
       - name: Resolve release tag
         id: release
@@ -188,26 +244,53 @@ jobs:
           INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
           TAG="${EVENT_TAG:-$INPUT_TAG}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v5
+      - uses: actions/checkout@v4
         with:
-          path: release-assets
-      - name: Prepare checksums
+          ref: ${{ steps.release.outputs.tag }}
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Clone pinned Amethyst source
+        shell: bash
         run: |
-          find release-assets -type f -maxdepth 3 -print -exec cp {} . \;
-          ls -lh HVMC-*.exe HVMC-*.dmg HVMC-*.zip HVMC-*.AppImage
-          sha256sum HVMC-*.exe HVMC-*.dmg HVMC-*.zip HVMC-*.AppImage > HVMC-SHA256SUMS.txt
-      - name: Upload native downloads
+          git clone --no-checkout https://github.com/AngelAuraMC/Amethyst-Android.git "$AMETHYST_DIR"
+          git -C "$AMETHYST_DIR" fetch --depth 1 origin 9423d6054115767b56de7ed0b83ed18fc1eba3c2
+          git -C "$AMETHYST_DIR" checkout --detach 9423d6054115767b56de7ed0b83ed18fc1eba3c2
+          git -C "$AMETHYST_DIR" submodule sync --recursive
+          git -C "$AMETHYST_DIR" submodule update --init --recursive
+      - name: Download upstream multi-architecture Java 8 component
+        uses: dawidd6/action-download-artifact@v9
+        with:
+          workflow: build.yml
+          path: ${{ github.workspace }}/.tmp/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
+          workflow_conclusion: completed
+          repo: AngelAuraMC/angelauramc-openjdk-build
+          branch: buildjre8
+          name: jre8-pojav
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.6.1"
+          validate-wrappers: false
+      - name: Build HVMC preview APK
+        run: bash android/build-hvmc-preview.sh
+      - name: Verify APK and create checksum
+        shell: bash
+        run: |
+          test -s "$OUTPUT_DIR/HVMC-Chromebook-Preview-debug.apk"
+          cp "$OUTPUT_DIR/HVMC-Chromebook-Preview-debug.apk" "$OUTPUT_DIR/HVMC-ChromeOS-Android-Preview.apk"
+          cd "$OUTPUT_DIR"
+          sha256sum HVMC-ChromeOS-Android-Preview.apk > SHA256SUMS.txt
+      - name: Attach ChromeOS/Android preview
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           files: |
-            HVMC-windows-x64.exe
-            HVMC-macos-intel.dmg
-            HVMC-macos-apple-silicon.dmg
-            HVMC-macos-intel.zip
-            HVMC-macos-apple-silicon.zip
-            HVMC-linux-x86_64.AppImage
-            HVMC-SHA256SUMS.txt
+            ${{ env.OUTPUT_DIR }}/HVMC-ChromeOS-Android-Preview.apk
+            ${{ env.OUTPUT_DIR }}/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ github.token }}
