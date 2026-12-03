@@ -188,7 +188,8 @@ jobs:
 
   linux:
     name: Build Linux x64 AppImage
-    runs-on: ubuntu-22.04
+    # Build Linux x64 on the HVMC self-hosted runner; only macOS uses GitHub-hosted runners.
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - name: Resolve release tag
         id: release
