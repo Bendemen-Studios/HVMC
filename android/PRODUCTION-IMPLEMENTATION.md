@@ -1,8 +1,8 @@
 # HVMC ChromeOS production implementation
 
-Status: implementation foundation; **not production-ready**.
+Status: signed release-candidate implementation; **not production-ready**.
 
-This document is the acceptance contract for the Android/ChromeOS client. The current debug build is an experimental integration build, not an official launcher, and must not be distributed to pupils.
+This document is the acceptance contract for the Android/ChromeOS client. The current signed release candidate is not yet an approved school launcher and must not be distributed to pupils until all release gates pass.
 
 ## Target architecture
 
