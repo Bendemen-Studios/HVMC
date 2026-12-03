@@ -592,8 +592,6 @@ jobs:
             ${{ env.OUTPUT_DIR }}/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ github.token }}
-) { throw "Invalid release tag: $tag" }
-          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.release.outputs.tag }}
