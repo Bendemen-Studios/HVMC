@@ -1,16 +1,16 @@
 # HVMC Android / Chromebook client
 
-## Current milestone: experimental HVMC integration build
+## Current milestone: signed Android release candidate
 
-The Android build workflow is configured to run on this integration branch and on pull requests targeting `main`. CI validation is in progress; the APK remains preview-only until the production release gates have evidence.
+The Android release-candidate workflow builds a signed `release` APK with the dedicated HVMC signing key. It is not labelled or packaged as a preview. It remains a release candidate and must not be deployed to pupils until every production release gate below has recorded test evidence.
 
 The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
 
 The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
 
-The workflow in `.github/workflows/chromebook-preview.yml` builds an Android debug APK and uploads it as a 14-day GitHub Actions artifact. The build overlays the HVMC Android account-pool adapter, lease-bound Minecraft session injection and approved modpack synchronizer onto the pinned Amethyst runtime. Branding and the production UI are still incomplete. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
+The workflow in `.github/workflows/android-release-candidate.yml` builds the signed Android release variant and uploads the APK, checksum, provenance and LGPL notice as a 30-day GitHub Actions artifact. The build overlays the HVMC Android account-pool adapter, lease-bound Minecraft session injection and approved modpack synchronizer onto the pinned Amethyst runtime. Branding and the production UI are still incomplete. The artifact includes the upstream LGPL-3.0 license, build provenance and SHA-256 checksum.
 
-**This APK is an experimental integration build only. It is not an official HVMC launcher and must not be deployed to pupils or school devices.** The changes have not yet passed a successful CI build or real Chromebook gameplay test.
+**This is a signed HVMC release candidate, not yet an approved school production release.** Real Chromebook gameplay, lifecycle, runtime and fleet deployment gates remain open.
 
 ## Why the preview is not production-ready
 
@@ -67,4 +67,4 @@ The preview files are written to `artifacts/chromebook-preview/`.
 
 ## Distribution to schools
 
-The preview APK is not published as a GitHub Release asset. It includes a Google Play update integration, but debug-signed preview builds cannot receive production Play updates and are not eligible for Managed Google Play production deployment. After production integration and testing, the same production-signed APK can be uploaded as a private Android app through Google Admin Console / Managed Google Play. A debug-signed preview must not be used for production updates.
+The signed release candidate is retained as a GitHub Actions artifact, not published as a public GitHub Release asset until the production gates pass. It includes a Google Play update integration, but debug-signed preview builds cannot receive production Play updates and are not eligible for Managed Google Play production deployment. After production integration and testing, the same production-signed APK can be uploaded as a private Android app through Google Admin Console / Managed Google Play. A debug-signed preview must not be used for production updates.
