@@ -89,14 +89,6 @@ if old_signing not in source:
     raise SystemExit("Expected upstream customRelease signing config not found.")
 source = source.replace(old_signing, new_signing)
 
-for old, new in [
-    ('resValue "string", "app_name", "Amethyst"', 'resValue "string", "app_name", "HVMC School Launcher"'),
-    ('resValue "string", "app_short_name", "Amethyst"', 'resValue "string", "app_short_name", "HVMC"'),
-]:
-    if old not in source:
-        raise SystemExit(f"Expected release branding entry not found: {old}")
-    source = source.replace(old, new)
-
 gradle.write_text(source, encoding="utf-8")
 
 strings = root / "app_pojavlauncher/src/main/res/values/strings.xml"
@@ -213,8 +205,8 @@ Displayed app label: $APP_LABEL
 Build type: Android release build, signed with the dedicated HVMC release keystore
 Source modifications: HVMC launcher icon/name, Android Keystore account-pool client, one-time device authorization, Java runtime preflight, approved modpack sync with Git blob verification, lease-bound Minecraft session injection and heartbeat/release wrapper
 Not completed: full HVMC-native launcher UI and Chromebook device validation. This is a signed release candidate, not an approved school production release. Google Play In-App Updates are integrated for Play-installed packages; Managed Google Play remains the school fleet update channel.
-Rebuild: run android/build-hvmc-preview.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies and the upstream JRE component artifact installed.
+Rebuild: run android/build-hvmc-release.sh from the HVMC repository with JDK 21, Android SDK/NDK prerequisites, Gradle dependencies, the upstream JRE component artifact and the HVMC release signing secrets installed.
 EOF
 
 (cd "$OUTPUT_DIR" && sha256sum HVMC-ChromeOS-Android.apk > SHA256SUMS.txt)
-info "Preview artifact created: $OUTPUT_DIR"
+info "Signed release-candidate artifact created: $OUTPUT_DIR"
