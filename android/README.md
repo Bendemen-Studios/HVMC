@@ -4,7 +4,7 @@
 
 The Android release-candidate workflow builds a signed `release` APK with the dedicated HVMC signing key. It is not labelled or packaged as a preview. It remains a release candidate and must not be deployed to pupils until every production release gate below has recorded test evidence.
 
-The standalone workflow builds the preview APK on changes to the Android client or this document. When this workflow is merged into `main`, the merge push will trigger the first build.
+The standalone workflow builds a signed Android release candidate on changes to the Android client or this workflow. The legacy `build-hvmc-preview.sh` entry point now delegates to the signed release build and no longer creates a debug APK.
 
 The Android build uses [AngelAuraMC/Amethyst-Android](https://github.com/AngelAuraMC/Amethyst-Android), pinned to commit `9423d6054115767b56de7ed0b83ed18fc1eba3c2`. This is an upstream source revision, not a moving branch dependency.
 
@@ -12,7 +12,7 @@ The workflow in `.github/workflows/android-release-candidate.yml` builds the sig
 
 **This is a signed HVMC release candidate, not yet an approved school production release.** Real Chromebook gameplay, lifecycle, runtime and fleet deployment gates remain open.
 
-## Why the preview is not production-ready
+## Remaining production validation
 
 The desktop HVMC client currently performs the following operations:
 
@@ -27,7 +27,7 @@ The Android client consumes the centrally approved modpack revision; it does not
 
 ## Minecraft runtime
 
-HVMC's current central pack targets Minecraft **26.2** with Fabric Loader **0.19.3**. Minecraft 26.2 requires Java 25. Amethyst has a Java runtime manager with Java 25 support; the preview APK does not bundle the Java 25 runtime. First-launch runtime setup and Chromebook graphics compatibility must be tested on actual devices.
+HVMC's current central pack targets Minecraft **26.2** with Fabric Loader **0.19.3**. Minecraft 26.2 requires Java 25. Amethyst has a Java runtime manager with Java 25 support; the Android APK does not bundle the Java 25 runtime. First-launch runtime setup and Chromebook graphics compatibility must be tested on actual devices.
 
 The workflow obtains the upstream multi-architecture Java 8 component required by the upstream build. This build-time component is not a substitute for the Java 25 runtime required by Minecraft 26.2. Java 25 selection/provisioning still needs to be verified on supported Chromebooks.
 
@@ -60,10 +60,10 @@ Prerequisites: JDK 21, Android SDK/NDK prerequisites for the pinned upstream pro
 Then run:
 
 ```bash
-bash android/build-hvmc-preview.sh
+bash android/build-hvmc-release.sh
 ```
 
-The preview files are written to `artifacts/chromebook-preview/`.
+The signed release-candidate files are written to `artifacts/android-release-candidate/`.
 
 ## Distribution to schools
 
