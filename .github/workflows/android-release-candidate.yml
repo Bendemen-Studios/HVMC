@@ -30,6 +30,17 @@ jobs:
       HVMC_KEY_PASSWORD: ${{ secrets.HVMC_KEY_PASSWORD }}
       HVMC_KEY_ALIAS: ${{ secrets.HVMC_KEY_ALIAS }}
     steps:
+      - name: Validate release signing secrets
+        shell: bash
+        env:
+          KEYSTORE: ${{ secrets.HVMC_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.HVMC_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HVMC_KEY_ALIAS }}
+        run: |
+          [[ -n "$KEYSTORE" ]] || { echo "::error::Missing repository secret HVMC_KEYSTORE_BASE64"; exit 1; }
+          [[ -n "$STORE_PASSWORD" ]] || { echo "::error::Missing repository secret HVMC_KEYSTORE_PASSWORD"; exit 1; }
+          [[ -n "$KEY_ALIAS" ]] || { echo "::error::Missing repository secret HVMC_KEY_ALIAS"; exit 1; }
+
       - name: Checkout HVMC
         uses: actions/checkout@v4
 
@@ -39,14 +50,21 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Verify Android SDK
+      - name: Install required Android SDK components
         shell: bash
         run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platforms;android-37" \
+            "build-tools;36.0.0" \
+            "ndk;27.3.13750724" \
+            "cmake;3.22.1"
           test -d "$ANDROID_HOME/platform-tools"
-          test -d "$ANDROID_HOME/build-tools"
-          test -d "$ANDROID_HOME/ndk"
+          test -d "$ANDROID_HOME/platforms/android-37"
+          test -d "$ANDROID_HOME/ndk/27.3.13750724"
           java -version
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --version
+          "$SDKMANAGER" --version
 
       - name: Clone pinned Amethyst source
         shell: bash
