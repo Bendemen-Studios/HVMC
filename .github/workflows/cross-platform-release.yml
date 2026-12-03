@@ -23,15 +23,15 @@ jobs:
         id: release
         shell: pwsh
         env:
-          EVENT_TAG: \${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: \${{ inputs.release_tag || '' }}
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
           $tag = if ($env:EVENT_TAG) { $env:EVENT_TAG } else { $env:INPUT_TAG }
           if ($tag -notmatch '^v[0-9]+\.[0-9]+$') { throw "Invalid release tag: $tag" }
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
       - uses: actions/checkout@v4
         with:
-          ref: \${{ steps.release.outputs.tag }}
+          ref: ${{ steps.release.outputs.tag }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -43,10 +43,10 @@ jobs:
           Copy-Item artifacts/windows/HVMC.exe HVMC-windows-x64.exe
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.release.outputs.tag }}
+          tag_name: ${{ steps.release.outputs.tag }}
           files: HVMC-windows-x64.exe
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   macos-intel:
     name: Build macOS Intel DMG
@@ -56,23 +56,23 @@ jobs:
         id: release
         shell: bash
         env:
-          EVENT_TAG: \${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: \${{ inputs.release_tag || '' }}
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
-          TAG="\${EVENT_TAG:-$INPUT_TAG}"
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: \${{ steps.release.outputs.tag }}
+          ref: ${{ steps.release.outputs.tag }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Publish and package Intel app
         shell: bash
         run: |
-          VERSION="\${{ steps.release.outputs.tag }}"
-          VERSION="\${VERSION#v}"
+          VERSION="${{ steps.release.outputs.tag }}"
+          VERSION="${VERSION#v}"
           dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/app
           dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/agent
           test -s artifacts/app/HVMC
@@ -99,12 +99,12 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-intel.zip
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.release.outputs.tag }}
+          tag_name: ${{ steps.release.outputs.tag }}
           files: |
             HVMC-macos-intel.dmg
             HVMC-macos-intel.zip
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   macos-apple-silicon:
     name: Build macOS Apple Silicon DMG
@@ -114,23 +114,23 @@ jobs:
         id: release
         shell: bash
         env:
-          EVENT_TAG: \${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: \${{ inputs.release_tag || '' }}
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
-          TAG="\${EVENT_TAG:-$INPUT_TAG}"
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: \${{ steps.release.outputs.tag }}
+          ref: ${{ steps.release.outputs.tag }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - name: Publish and package Apple Silicon app
         shell: bash
         run: |
-          VERSION="\${{ steps.release.outputs.tag }}"
-          VERSION="\${VERSION#v}"
+          VERSION="${{ steps.release.outputs.tag }}"
+          VERSION="${VERSION#v}"
           dotnet publish launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/app
           dotnet publish updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -r osx-arm64 --self-contained true -p:PublishSingleFile=true -o artifacts/agent
           test -s artifacts/app/HVMC
@@ -157,12 +157,12 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-apple-silicon.zip
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.release.outputs.tag }}
+          tag_name: ${{ steps.release.outputs.tag }}
           files: |
             HVMC-macos-apple-silicon.dmg
             HVMC-macos-apple-silicon.zip
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   linux:
     name: Build Linux x64 AppImage
@@ -172,15 +172,15 @@ jobs:
         id: release
         shell: bash
         env:
-          EVENT_TAG: \${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: \${{ inputs.release_tag || '' }}
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
-          TAG="\${EVENT_TAG:-$INPUT_TAG}"
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: \${{ steps.release.outputs.tag }}
+          ref: ${{ steps.release.outputs.tag }}
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -223,32 +223,32 @@ jobs:
           test -s HVMC-linux-x86_64.AppImage
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.release.outputs.tag }}
+          tag_name: ${{ steps.release.outputs.tag }}
           files: HVMC-linux-x86_64.AppImage
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
 
   chromeos-android:
     name: Build ChromeOS Android preview APK
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
-      AMETHYST_DIR: \${{ github.workspace }}/.tmp/hvmc-amethyst-android
-      OUTPUT_DIR: \${{ github.workspace }}/artifacts/chromeos-android
+      AMETHYST_DIR: ${{ github.workspace }}/.tmp/hvmc-amethyst-android
+      OUTPUT_DIR: ${{ github.workspace }}/artifacts/chromeos-android
     steps:
       - name: Resolve release tag
         id: release
         shell: bash
         env:
-          EVENT_TAG: \${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: \${{ inputs.release_tag || '' }}
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
-          TAG="\${EVENT_TAG:-$INPUT_TAG}"
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: \${{ steps.release.outputs.tag }}
+          ref: ${{ steps.release.outputs.tag }}
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -266,7 +266,7 @@ jobs:
         uses: dawidd6/action-download-artifact@v9
         with:
           workflow: build.yml
-          path: \${{ github.workspace }}/.tmp/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
+          path: ${{ github.workspace }}/.tmp/hvmc-amethyst-android/app_pojavlauncher/src/main/assets/components/jre
           workflow_conclusion: completed
           repo: AngelAuraMC/angelauramc-openjdk-build
           branch: buildjre8
@@ -288,9 +288,9 @@ jobs:
       - name: Attach ChromeOS/Android preview
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: \${{ steps.release.outputs.tag }}
+          tag_name: ${{ steps.release.outputs.tag }}
           files: |
-            \${{ env.OUTPUT_DIR }}/HVMC-Chromebook-Preview-debug.apk
-            \${{ env.OUTPUT_DIR }}/SHA256SUMS.txt
+            ${{ env.OUTPUT_DIR }}/HVMC-ChromeOS-Android-Preview.apk
+            ${{ env.OUTPUT_DIR }}/SHA256SUMS.txt
         env:
-          GITHUB_TOKEN: \${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
