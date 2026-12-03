@@ -128,14 +128,10 @@ jobs:
           name: HVMC-macos-arm64
           path: artifacts/HVMC-macos-arm64.zip
   linux:
-    # Use a GitHub-hosted Ubuntu runner instead of the HVMC self-hosted node2 runner.
-    runs-on: ubuntu-22.04
+    # Run Linux x64 builds on the HVMC self-hosted runner on node2.
+    runs-on: [self-hosted, Linux, X64]
     steps:
       - uses: actions/checkout@v4
-      - name: Install Linux smoke-test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb
       - name: Install .NET 10 in runner temp
         shell: bash
         run: |
@@ -150,7 +146,7 @@ jobs:
       - run: |
           test -f artifacts/linux-x64/HVMC
           chmod +x artifacts/linux-x64/HVMC
-          command -v xvfb-run >/dev/null 2>&1 || { echo "xvfb-run ontbreekt na installatie van xvfb."; exit 1; }
+          command -v xvfb-run >/dev/null 2>&1 || { echo "xvfb-run ontbreekt. Installeer xvfb op de self-hosted runner."; exit 1; }
           set +e
           timeout 15s xvfb-run -a ./artifacts/linux-x64/HVMC > artifacts/linux-x64/runtime-smoke.log 2>&1
           code=$?
