@@ -103,10 +103,7 @@ internal static class Program
         var versionComparison = CompareReleaseVersion(remote, local);
         if (versionComparison == 0) return;
         if (versionComparison < 0)
-        {
-            Log($"Verouderde goedkeuring genegeerd: server v{remote}, lokaal v{local}. Automatische downgrade is geblokkeerd.");
-            return;
-        }
+            Log($"Door beheerder geselecteerde downgrade: v{local} -> v{remote}.");
 
         var asset = GetAsset();
         var staged = Path.Combine(Root, "HVMC.pending" + Path.GetExtension(asset));
