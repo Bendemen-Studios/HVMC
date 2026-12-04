@@ -100,7 +100,13 @@ internal static class Program
         { Log("Ongeldige goedgekeurde release."); return; }
 
         var local = GetLocalVersion();
-        if (local.Major == remote.Major && local.Minor == remote.Minor) return;
+        var versionComparison = CompareReleaseVersion(remote, local);
+        if (versionComparison == 0) return;
+        if (versionComparison < 0)
+        {
+            Log($"Verouderde goedkeuring genegeerd: server v{remote}, lokaal v{local}. Automatische downgrade is geblokkeerd.");
+            return;
+        }
 
         var asset = GetAsset();
         var staged = Path.Combine(Root, "HVMC.pending" + Path.GetExtension(asset));
@@ -123,6 +129,13 @@ internal static class Program
         }
         if (IsRunning()) { Log("Launcher actief; update wacht tot afsluiten."); return; }
         Apply(staged, asset, remote);
+    }
+
+    private static int CompareReleaseVersion(Version left, Version right)
+    {
+        // Release channels use major.minor versions; ignore file/build metadata.
+        var major = left.Major.CompareTo(right.Major);
+        return major != 0 ? major : left.Minor.CompareTo(right.Minor);
     }
 
     private static Version GetLocalVersion()
@@ -148,7 +161,7 @@ internal static class Program
 
     private static async Task VerifyChecksum(string tag, string asset, string file)
     {
-        using var response = await Http.GetAsync($"{Release}{tag}/HVMC-SHA256SUMS.txt");
+        using var response = await Http.GetAsync($"{Release}{tag}/SHA256SUMS.txt");
         response.EnsureSuccessStatusCode();
         var lines = await response.Content.ReadAsStringAsync();
         var row = lines.Split('\n', StringSplitOptions.RemoveEmptyEntries)
