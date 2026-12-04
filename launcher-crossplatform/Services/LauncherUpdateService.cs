@@ -184,7 +184,7 @@ public sealed class LauncherUpdateService
     private async Task VerifyReleaseChecksumAsync(
         string tag, string asset, string filePath, CancellationToken ct)
     {
-        var checksumUrl = $"https://github.com/{Repo}/releases/download/{tag}/SHA256SUMS.txt";
+        var checksumUrl = $"https://github.com/{Repo}/releases/download/{tag}/HVMC-SHA256SUMS.txt";
         using var response = await _http.GetAsync(checksumUrl, ct);
         response.EnsureSuccessStatusCode();
 
