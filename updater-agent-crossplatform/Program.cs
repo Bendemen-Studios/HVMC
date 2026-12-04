@@ -161,7 +161,7 @@ internal static class Program
 
     private static async Task VerifyChecksum(string tag, string asset, string file)
     {
-        using var response = await Http.GetAsync($"{Release}{tag}/SHA256SUMS.txt");
+        using var response = await Http.GetAsync($"{Release}{tag}/HVMC-SHA256SUMS.txt");
         response.EnsureSuccessStatusCode();
         var lines = await response.Content.ReadAsStringAsync();
         var row = lines.Split('\n', StringSplitOptions.RemoveEmptyEntries)
