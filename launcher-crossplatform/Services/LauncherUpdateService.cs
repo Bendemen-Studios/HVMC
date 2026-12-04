@@ -76,18 +76,16 @@ public sealed class LauncherUpdateService
 
         if (!Version.TryParse(approved.Version, out var remote))
             return false;
-        // Never let a stale account-server approval roll a newer installed launcher
-        // back to an older release. Intentional downgrades must be installed manually.
+        // The account-server current release is the administrator-selected version.
+        // Follow that selection in either direction; equal versions need no update.
         var comparison = CompareReleaseVersion(remote, current);
         if (comparison == 0)
             return false;
-        if (comparison < 0)
-        {
-            _log.Info($"Verouderde goedkeuring genegeerd: server v{remote}, lokaal v{current}. Automatische downgrade is geblokkeerd.");
-            return false;
-        }
 
-        _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
+        if (comparison < 0)
+            _log.Info($"Door beheerder geselecteerde downgrade: v{current} -> v{remote}.");
+        else
+            _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
         if (OperatingSystem.IsMacOS())
         {
