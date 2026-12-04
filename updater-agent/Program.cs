@@ -77,10 +77,7 @@ internal static class Program
             return;
         }
         if (versionComparison < 0)
-        {
-            Log($"Verouderde goedkeuring genegeerd: server v{remote}, lokaal v{local}. Automatische downgrade is geblokkeerd.");
-            return;
-        }
+            Log($"Door beheerder geselecteerde downgrade: v{local} -> v{remote}.");
 
         var staged = Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe");
         var marker = staged + ".version";
