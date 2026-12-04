@@ -76,15 +76,18 @@ public sealed class LauncherUpdateService
 
         if (!Version.TryParse(approved.Version, out var remote))
             return false;
-        if (remote.Major == current.Major && remote.Minor == current.Minor)
+        // Never let a stale account-server approval roll a newer installed launcher
+        // back to an older release. Intentional downgrades must be installed manually.
+        var comparison = CompareReleaseVersion(remote, current);
+        if (comparison == 0)
             return false;
+        if (comparison < 0)
+        {
+            _log.Info($"Verouderde goedkeuring genegeerd: server v{remote}, lokaal v{current}. Automatische downgrade is geblokkeerd.");
+            return false;
+        }
 
-        var isDowngrade = remote.Major < current.Major ||
-            (remote.Major == current.Major && remote.Minor < current.Minor);
-        if (isDowngrade)
-            _log.Info($"Goedgekeurde downgrade geselecteerd: v{current} -> v{remote}. De launcher wordt na vervanging automatisch opnieuw gestart.");
-        else
-            _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
+        _log.Info($"Launcher-update beschikbaar: v{current} -> v{remote}.");
 
         if (OperatingSystem.IsMacOS())
         {
@@ -155,6 +158,13 @@ public sealed class LauncherUpdateService
         }
     }
 
+    private static int CompareReleaseVersion(Version left, Version right)
+    {
+        // Release channels use major.minor versions; ignore file/build metadata.
+        var major = left.Major.CompareTo(right.Major);
+        return major != 0 ? major : left.Minor.CompareTo(right.Minor);
+    }
+
     private static string GetAssetName()
     {
         if (OperatingSystem.IsWindows())
@@ -174,7 +184,7 @@ public sealed class LauncherUpdateService
     private async Task VerifyReleaseChecksumAsync(
         string tag, string asset, string filePath, CancellationToken ct)
     {
-        var checksumUrl = $"https://github.com/{Repo}/releases/download/{tag}/HVMC-SHA256SUMS.txt";
+        var checksumUrl = $"https://github.com/{Repo}/releases/download/{tag}/SHA256SUMS.txt";
         using var response = await _http.GetAsync(checksumUrl, ct);
         response.EnsureSuccessStatusCode();
 
