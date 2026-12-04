@@ -70,9 +70,15 @@ internal static class Program
         if (!Version.TryParse(localText, out var local))
             local = new Version(0, 0);
 
-        if (local.Major == remote.Major && local.Minor == remote.Minor)
+        var versionComparison = CompareReleaseVersion(remote, local);
+        if (versionComparison == 0)
         {
             Log($"Launcher is actueel ({local}).");
+            return;
+        }
+        if (versionComparison < 0)
+        {
+            Log($"Verouderde goedkeuring genegeerd: server v{remote}, lokaal v{local}. Automatische downgrade is geblokkeerd.");
             return;
         }
 
@@ -116,6 +122,13 @@ internal static class Program
         }
 
         ApplyUpdate(staged, remote);
+    }
+
+    private static int CompareReleaseVersion(Version left, Version right)
+    {
+        // Release channels use major.minor versions; ignore file/build metadata.
+        var major = left.Major.CompareTo(right.Major);
+        return major != 0 ? major : left.Minor.CompareTo(right.Minor);
     }
 
     private static bool IsValidExecutable(string path, Version expected)
