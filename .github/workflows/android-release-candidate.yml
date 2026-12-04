@@ -125,19 +125,19 @@ jobs:
           "$AAPT" dump badging "$APK" | grep -F "package: name='nl.bendemen.hvmc'"
           "$APKSIGNER" verify --verbose "$APK"
           cd "$OUTPUT_DIR"
-          sha256sum HVMC-ChromeOS-Android.apk > SHA256SUMS.txt
+          sha256sum HVMC-ChromeOS-Android.apk > HVMC-Android-SHA256SUMS.txt
 
       - name: Publish APK to GitHub Release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || 'v3.95' }}
+          files: |
+            artifacts/android-release-candidate/HVMC-ChromeOS-Android.apk
+            artifacts/android-release-candidate/HVMC-Android-SHA256SUMS.txt
+          fail_on_unmatched_files: true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        shell: bash
-        run: |
-          gh release upload "$RELEASE_TAG" \
-            "$OUTPUT_DIR/HVMC-ChromeOS-Android.apk" \
-            "$OUTPUT_DIR/SHA256SUMS.txt" \
-            --clobber
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload signed Android release candidate
         uses: actions/upload-artifact@v4
@@ -145,7 +145,7 @@ jobs:
           name: HVMC-Android-Release-Candidate
           path: |
             artifacts/android-release-candidate/HVMC-ChromeOS-Android.apk
-            artifacts/android-release-candidate/SHA256SUMS.txt
+            artifacts/android-release-candidate/HVMC-Android-SHA256SUMS.txt
             artifacts/android-release-candidate/BUILD-PROVENANCE.txt
             artifacts/android-release-candidate/AMETHYST-LICENSE-LGPL-3.0.txt
           if-no-files-found: error
