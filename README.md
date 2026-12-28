@@ -140,3 +140,13 @@ keep the existing `.env`, database, encryption key and content. Restart the
 `hvmc-account-pool` service and verify the account and PC counts and the new
 license table. The migration is additive and transactional; never overwrite
 the live database with an empty database or copy an active SQLite WAL separately.
+
+The HVMC administrator can also choose **Onbeperkt** (unlimited) per organization.
+This does not increase the number of simultaneous Minecraft accounts.
+
+Launcher updates use the published selection in the account dashboard. An
+automatic downgrade requires an explicit selection of a lower release than the
+previously published version. Older or cached API responses without downgrade
+authorization cannot trigger a downgrade in updated clients. Install the latest
+Windows setup once to replace any old background Update Agent as well as the
+launcher; replacing only HVMC.exe does not update an existing agent.
