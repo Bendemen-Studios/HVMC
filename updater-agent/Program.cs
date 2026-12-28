@@ -69,6 +69,15 @@ internal static class Program
             return;
         }
 
+        // v3.80 and earlier read GitHub main/version.txt, ignoring the
+        // approved release. Installing them would start an endless update loop.
+        if (CompareReleaseVersion(remote, new Version(3, 81)) < 0)
+        {
+            RestartAfterTag = null;
+            Log("Legacy launcher geweigerd: centrale updatecontrole vereist v3.81 of hoger.");
+            return;
+        }
+
         var localText = FileVersionInfo.GetVersionInfo(Target).FileVersion;
         if (!Version.TryParse(localText, out var local))
             local = new Version(0, 0);
