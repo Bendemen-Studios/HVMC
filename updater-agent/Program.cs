@@ -48,7 +48,7 @@ internal static class Program
             return;
         }
 
-        using var response = await Http.GetAsync(ReleaseEndpoint);
+        using var response = await Http.GetAsync(ReleaseEndpoint + "?check=" + Guid.NewGuid().ToString("N"));
         if (!response.IsSuccessStatusCode)
         {
             Log($"Releasecontrole HTTP {(int)response.StatusCode}.");
@@ -59,6 +59,8 @@ internal static class Program
         var root = doc.RootElement;
         var remoteText = root.GetProperty("version").GetString() ?? "";
         var tag = root.GetProperty("sourceRef").GetString() ?? "";
+        var publishedAt = root.GetProperty("publishedAt").GetString();
+        var allowDowngrade = root.TryGetProperty("allowDowngrade", out var flag) && flag.ValueKind == JsonValueKind.True;
         if (!Version.TryParse(remoteText, out var remote) ||
             !string.Equals(tag, $"v{remote.Major}.{remote.Minor}", StringComparison.Ordinal))
         {
@@ -74,6 +76,11 @@ internal static class Program
         if (versionComparison == 0)
         {
             Log($"Launcher is actueel ({local}).");
+            return;
+        }
+        if (versionComparison < 0 && !allowDowngrade)
+        {
+            Log("Downgrade geweigerd: geen expliciete toestemming.");
             return;
         }
         if (versionComparison < 0)
@@ -118,6 +125,20 @@ internal static class Program
             return;
         }
 
+        // Reconfirm the selected release after downloading, immediately before replacement.
+        using var confirmation = await Http.GetAsync(ReleaseEndpoint + "?check=" + Guid.NewGuid().ToString("N"));
+        if (!confirmation.IsSuccessStatusCode) return;
+        using var fresh = JsonDocument.Parse(await confirmation.Content.ReadAsStringAsync());
+        var selected = fresh.RootElement;
+        if (selected.GetProperty("sourceRef").GetString() != tag ||
+            selected.GetProperty("publishedAt").GetString() != publishedAt ||
+            (versionComparison < 0 && (!selected.TryGetProperty("allowDowngrade", out var freshFlag) || freshFlag.ValueKind != JsonValueKind.True)))
+        {
+            Log("Geselecteerde release is gewijzigd; installatie afgebroken.");
+            return;
+        }
+        // The installed file may have been replaced by another installer while downloading.
+        if (FileVersionInfo.GetVersionInfo(Target).FileVersion != localText || IsTargetRunning()) return;
         ApplyUpdate(staged, remote);
     }
 
@@ -208,3 +229,4 @@ internal static class Program
         catch { }
     }
 }
+
