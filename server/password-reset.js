@@ -51,6 +51,15 @@ export function registerPasswordReset(app, db, {
       used_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_password_reset_expiry ON password_reset_tokens(expires_at);
+    CREATE TRIGGER IF NOT EXISTS invalidate_org_password_reset_on_update
+      AFTER UPDATE OF username,email,password_hash,active ON organization_admins
+      WHEN OLD.username IS NOT NEW.username OR OLD.email IS NOT NEW.email
+        OR OLD.password_hash IS NOT NEW.password_hash OR OLD.active IS NOT NEW.active
+      BEGIN DELETE FROM password_reset_tokens WHERE username=OLD.username; END;
+    CREATE TRIGGER IF NOT EXISTS invalidate_org_password_reset_on_delete
+      AFTER DELETE ON organization_admins
+      BEGIN DELETE FROM password_reset_tokens WHERE username=OLD.username; END;
+
     CREATE TABLE IF NOT EXISTS password_reset_rate (
       rate_key TEXT PRIMARY KEY,
       window_started_at INTEGER NOT NULL,
@@ -103,7 +112,7 @@ export function registerPasswordReset(app, db, {
     db.prepare('INSERT INTO password_reset_tokens(token_hash,username,expires_at,created_at) VALUES(?,?,?,?)')
       .run(tokenHash, account.username, expiresAt, createdAt);
 
-    const origin = baseUrl() || `${req.protocol}://${req.get('host')}`;
+    const origin = baseUrl() || 'https://accounts.hvmc.nl';
     const resetUrl = `${origin}/profile?reset=${encodeURIComponent(rawToken)}`;
     const safeName = escapeHtml(account.username);
     try {
@@ -200,3 +209,4 @@ export function registerPasswordReset(app, db, {
     });
   });
 }
+

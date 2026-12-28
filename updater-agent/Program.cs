@@ -16,6 +16,8 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
+        // This agent replaces a Windows PE executable, not AppImages or macOS bundles.
+        if (!OperatingSystem.IsWindows()) return 0;
         try
         {
             var targetArg = Array.FindIndex(args, x => x.Equals("--target", StringComparison.OrdinalIgnoreCase));
@@ -39,6 +41,28 @@ internal static class Program
             }
         }
         catch { return 1; }
+    }
+
+    private static async Task VerifyChecksumAsync(string tag, string path)
+    {
+        using var response = await Http.GetAsync($"{ReleaseBase}{tag}/HVMC-SHA256SUMS.txt");
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            // Existing approved releases may predate the checksum manifest.
+            Log($"Release {tag} heeft geen SHA-256-manifest; bestandsversiecontrole blijft actief.");
+            return;
+        }
+        response.EnsureSuccessStatusCode();
+        var text = await response.Content.ReadAsStringAsync();
+        var entry = text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            .FirstOrDefault(parts => parts.Length >= 2 && parts[^1].TrimStart('*') == "HVMC.exe");
+        if (entry is null || entry[0].Length != 64 || !entry[0].All(Uri.IsHexDigit))
+            throw new InvalidDataException("Ongeldig SHA-256-manifest voor HVMC.exe.");
+        await using var stream = File.OpenRead(path);
+        var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream));
+        if (!actual.Equals(entry[0], StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("SHA-256-controle van de updater is mislukt.");
     }
 
     private static async Task CheckAndStageAsync()
@@ -189,6 +213,18 @@ internal static class Program
             RestartAfterTag = null;
             Log("Geselecteerde release is gewijzigd; installatie afgebroken.");
             return;
+        }
+        // Verify even cached/staged files: a version resource alone does not establish integrity.
+        try
+        {
+            await VerifyChecksumAsync(tag, staged);
+        }
+        catch
+        {
+            TryDelete(staged);
+            TryDelete(marker);
+            await File.WriteAllTextAsync(staged + ".retry", tag);
+            throw;
         }
         // The installed file may have been replaced by another installer while downloading.
         if (ReadExecutableVersion(Target) != local || File.GetLastWriteTimeUtc(Target) != localText || IsTargetRunning()) return;

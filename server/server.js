@@ -213,8 +213,8 @@ cleanupExpired();
 setInterval(cleanupState, 5_000).unref();
 
 function safeEqual(a, b) {
-  const aa = Buffer.from(String(a));
-  const bb = Buffer.from(String(b));
+  const aa = Buffer.isBuffer(a) ? a : Buffer.from(String(a));
+  const bb = Buffer.isBuffer(b) ? b : Buffer.from(String(b));
   return aa.length === bb.length && crypto.timingSafeEqual(aa, bb);
 }
 function verifyPassword(password, passwordHash = ADMIN_PASSWORD_HASH) {
@@ -496,18 +496,18 @@ async function profileFromAccessToken(accessToken, idToken) {
   return null;
 }
 
-async function refreshMicrosoftAccessToken(refreshToken) {
+async function refreshMicrosoftAccessToken(refreshToken, signal) {
   const response = await fetch(`${MS_AUTHORITY}/oauth2/v2.0/token`, {
-    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    signal, method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: MICROSOFT_CLIENT_ID, grant_type: 'refresh_token', refresh_token: refreshToken, scope: MS_SCOPE })
   });
   const data = await readJsonResponse(response, 'Microsoft refresh token exchange');
   if (!response.ok || !data.access_token) throw new Error(data.error_description || data.error || 'Microsoft refresh failed');
   return data;
 }
-async function minecraftSessionFromMicrosoftAccessToken(accessToken) {
+async function minecraftSessionFromMicrosoftAccessToken(accessToken, signal) {
   const xbl = await fetch('https://user.auth.xboxlive.com/user/authenticate', {
-    method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
+    signal, method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ Properties: { AuthMethod: 'RPS', SiteName: 'user.auth.xboxlive.com', RpsTicket: `d=${accessToken}` }, RelyingParty: 'http://auth.xboxlive.com', TokenType: 'JWT' })
   });
   const xblData = await readJsonResponse(xbl, 'Xbox Live authentication');
@@ -515,28 +515,28 @@ async function minecraftSessionFromMicrosoftAccessToken(accessToken) {
   const userHash = xblData.DisplayClaims?.xui?.[0]?.uhs;
   if (!userHash) throw new Error('Xbox Live user hash missing');
   const xsts = await fetch('https://xsts.auth.xboxlive.com/xsts/authorize', {
-    method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
+    signal, method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ Properties: { SandboxId: 'RETAIL', UserTokens: [xblData.Token] }, RelyingParty: 'rp://api.minecraftservices.com/', TokenType: 'JWT' })
   });
   const xstsData = await readJsonResponse(xsts, 'Xbox XSTS authentication');
   if (!xsts.ok || !xstsData.Token) throw new Error(xstsData.XErr ? `Xbox XSTS authentication failed (${xstsData.XErr})` : 'Xbox XSTS authentication failed');
   const mc = await fetch('https://api.minecraftservices.com/authentication/login_with_xbox', {
-    method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
+    signal, method: 'POST', headers: { 'content-type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ identityToken: `XBL3.0 x=${userHash};${xstsData.Token}`, ensureLegacyEnabled: true })
   });
   const mcData = await readJsonResponse(mc, 'Minecraft authentication');
   if (!mc.ok || !mcData.access_token) throw new Error(mcData.errorMessage || mcData.error || 'Minecraft authentication failed');
-  const profileResponse = await fetch('https://api.minecraftservices.com/minecraft/profile', { headers: { Authorization: `Bearer ${mcData.access_token}` } });
+  const profileResponse = await fetch('https://api.minecraftservices.com/minecraft/profile', { signal, headers: { Authorization: `Bearer ${mcData.access_token}` } });
   const profile = await readJsonResponse(profileResponse, 'Minecraft Java profile');
   if (!profileResponse.ok || !profile.id || !profile.name) throw new Error(profile.errorMessage || profile.error || 'Minecraft Java profile not found');
   return { accessToken: mcData.access_token, username: profile.name, uuid: profile.id, expiresIn: Number(mcData.expires_in || 86400) };
 }
 function launcherRateLimit(req, res) {
-  const ip = String(req.ip || req.socket.remoteAddress || 'unknown');
-  const entry = launcherRate.get(ip) || { count: 0, resetAt: Date.now() + LAUNCHER_WINDOW_MS };
+  const key = req.hvmcPc?.id != null ? 'pc:' + req.hvmcPc.id : 'ip:' + String(req.ip || req.socket.remoteAddress || 'unknown');
+  const entry = launcherRate.get(key) || { count: 0, resetAt: Date.now() + LAUNCHER_WINDOW_MS };
   if (entry.resetAt <= Date.now()) { entry.count = 0; entry.resetAt = Date.now() + LAUNCHER_WINDOW_MS; }
   entry.count += 1;
-  launcherRate.set(ip, entry);
+  launcherRate.set(key, entry);
   if (entry.count > MAX_LAUNCHER_ATTEMPTS) { res.status(429).json({ error: 'Te veel launcher-aanvragen. Probeer later opnieuw.' }); return false; }
   return true;
 }
@@ -820,7 +820,7 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
         if (!account) return null;
 
         const now = new Date();
-        const expires = new Date(now.getTime() + DEFAULT_LEASE_SECONDS * 1000);
+        const expires = new Date(now.getTime() + 120_000);
         const leaseId = crypto.randomUUID();
         db.prepare('INSERT INTO leases (id,account_id,client_id,acquired_at,heartbeat_at,expires_at) VALUES (?,?,?,?,?,?)')
           .run(leaseId, account.id, clientId, now.toISOString(), now.toISOString(), expires.toISOString());
@@ -849,15 +849,30 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
 
     try {
       const refreshToken = decryptSecret(lease.encryptedRefreshToken);
-      const token = await refreshMicrosoftAccessToken(refreshToken);
-      const minecraft = await minecraftSessionFromMicrosoftAccessToken(token.access_token);
-      if (token.refresh_token) {
-        db.prepare('UPDATE accounts SET microsoft_refresh_token_enc = ? WHERE id = ?')
-          .run(encryptSecret(token.refresh_token), lease.accountId);
-      }
-      if (!db.prepare('SELECT 1 FROM leases JOIN pcs ON pcs.client_id=leases.client_id JOIN accounts ON accounts.id=leases.account_id WHERE leases.id=? AND pcs.deleted=0 AND pcs.blocked=0 AND pcs.organization_id IS accounts.organization_id').get(lease.leaseId)) {
-        return res.status(403).json({ error: 'PC-licentie of accountsessie is niet meer actief.' });
-      }
+      const signal = AbortSignal.timeout(90_000);
+      const token = await refreshMicrosoftAccessToken(refreshToken, signal);
+      const minecraft = await minecraftSessionFromMicrosoftAccessToken(token.access_token, signal);
+      const active = db.transaction(() => {
+        const now = new Date();
+        const valid = db.prepare(`SELECT 1 FROM leases
+          JOIN pcs ON pcs.client_id=leases.client_id JOIN accounts ON accounts.id=leases.account_id
+          WHERE leases.id=? AND leases.expires_at>? AND pcs.deleted=0 AND pcs.blocked=0
+            AND pcs.device_token_hash=? AND accounts.enabled=1 AND pcs.organization_id IS accounts.organization_id
+            AND accounts.microsoft_refresh_token_enc=?`).get(lease.leaseId, now.toISOString(), req.hvmcPc.device_token_hash, lease.encryptedRefreshToken);
+        if (!valid) {
+          db.prepare('DELETE FROM leases WHERE id=?').run(lease.leaseId);
+          return false;
+        }
+        if (token.refresh_token) {
+          db.prepare('UPDATE accounts SET microsoft_refresh_token_enc=? WHERE id=?')
+            .run(encryptSecret(token.refresh_token), lease.accountId);
+        }
+        lease.expiresAt = new Date(now.getTime() + DEFAULT_LEASE_SECONDS * 1000).toISOString();
+        db.prepare('UPDATE leases SET heartbeat_at=?,expires_at=? WHERE id=?')
+          .run(now.toISOString(), lease.expiresAt, lease.leaseId);
+        return true;
+      }).immediate();
+      if (!active) return res.status(403).json({ error: 'PC-licentie of accountsessie is niet meer actief.' });
       return res.json({
         leaseId: lease.leaseId,
         accountId: lease.slot,
@@ -878,8 +893,8 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
       // no longer usable. Clear that link so this account is automatically
       // skipped on future launches until it is linked again in the dashboard.
       if (/AADSTS70000|AADSTS70008|AADSTS700082|AADSTS700084|AADSTS70043|invalid_grant/i.test(String(err.message || ''))) {
-        db.prepare('UPDATE accounts SET microsoft_oid = NULL, microsoft_username = NULL, microsoft_refresh_token_enc = NULL WHERE id = ?')
-          .run(lease.accountId);
+        db.prepare('UPDATE accounts SET microsoft_oid = NULL, microsoft_username = NULL, microsoft_refresh_token_enc = NULL WHERE id = ? AND microsoft_refresh_token_enc = ?')
+          .run(lease.accountId, lease.encryptedRefreshToken);
       }
 
       // Do not expose the failing account's Microsoft error to the launcher.

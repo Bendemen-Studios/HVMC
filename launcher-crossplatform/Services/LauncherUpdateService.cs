@@ -24,7 +24,7 @@ public sealed class LauncherUpdateService
 
     private sealed record ApprovedRelease(string Version, string SourceRef, string Notes, string? PublishedAt, bool AllowDowngrade);
 
-    public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
+    public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default, Func<bool>? tryBeginApply = null)
     {
         var currentPath = Environment.ProcessPath;
         if (OperatingSystem.IsLinux())
@@ -157,12 +157,19 @@ public sealed class LauncherUpdateService
             if (fresh is null || fresh.SourceRef != tag || fresh.PublishedAt != approved.PublishedAt ||
                 (comparison < 0 && !fresh.AllowDowngrade))
                 throw new InvalidOperationException("Geselecteerde release gewijzigd; update afgebroken.");
+            if (tryBeginApply is not null && !tryBeginApply())
+            {
+                File.Delete(temp);
+                _log.Info("Launcher-update uitgesteld: er wordt gespeeld of de pc is geblokkeerd.");
+                return false;
+            }
             var replacement = temp;
             await ScheduleReplacementAsync(replacement, currentPath);
             return true;
         }
         catch (OperationCanceledException)
         {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             throw;
         }
         catch (Exception ex)

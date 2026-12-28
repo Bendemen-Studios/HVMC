@@ -516,6 +516,22 @@ test('production server isolates organization sessions from the central pool, in
     assert.deepEqual(licenses.licenses.map(x=>x.organizationId),[10]);
     assert.equal((await fetch(base+'/v1/admin/pcs/'+central,{method:'DELETE',headers:auth})).status,404);
     assert.equal((await fetch(base+'/v1/admin/pcs/'+pc,{method:'PATCH',headers:{...auth,'content-type':'application/json'},body:JSON.stringify({organizationId:null})})).status,403);
+    // Pupils behind the same NAT must have independent heartbeat limits.
+    db.prepare('DELETE FROM leases WHERE id=?').run('bad-lease');
+    const insertLease=db.prepare('INSERT INTO leases(id,account_id,client_id,acquired_at,heartbeat_at,expires_at) VALUES(?,?,?,?,?,?)');
+    insertLease.run('school-lease',ownAccount,'school-pc',stamp,stamp,future);
+    insertLease.run('central-lease',account,'central-pc',stamp,stamp,future);
+    const heartbeat=(clientId,leaseId,token)=>fetch(base+'/v1/launcher/lease/heartbeat',{
+      method:'POST',headers:{'content-type':'application/json','x-hvmc-device-token':token},
+      body:JSON.stringify({clientId,leaseId})
+    });
+    for(let i=0;i<20;i++){
+      assert.equal((await heartbeat('school-pc','school-lease','device-token')).status,200);
+      assert.equal((await heartbeat('central-pc','central-lease','central-device')).status,200);
+    }
+    for(let i=0;i<10;i++) assert.equal((await heartbeat('school-pc','school-lease','device-token')).status,200);
+    assert.equal((await heartbeat('school-pc','school-lease','device-token')).status,429);
+    assert.equal((await heartbeat('central-pc','central-lease','central-device')).status,200);
     db.prepare("UPDATE organization_admins SET active=0 WHERE username='school'").run();
     assert.equal((await fetch(base+'/v1/admin/pcs',{headers:auth})).status,401);
   } finally {

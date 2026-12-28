@@ -18,6 +18,7 @@ public partial class MainWindow : Window
     private readonly LauncherUpdateService _updates;
     private Process? _minecraftProcess;
     private bool _playing;
+    private bool _updateApplying;
     private bool _blocked;
     private bool _contentUpdateFailed;
 
@@ -61,7 +62,6 @@ public partial class MainWindow : Window
         InitializeComponent();
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         HvmcPaths.Ensure();
-        TryRegisterBackgroundUpdateAgent();
 
         _accounts = new AccountPoolClient(_http, _log);
         _accounts.DeviceBlocked += () => Dispatcher.UIThread.Post(async () => await BlockDeviceAsync());
@@ -82,56 +82,6 @@ public partial class MainWindow : Window
         };
     }
 
-
-    private void TryRegisterBackgroundUpdateAgent()
-    {
-        try
-        {
-            if (OperatingSystem.IsWindows()) return; // Windows is registered by the signed setup installer.
-            var agent = Path.Combine(AppContext.BaseDirectory, "HVMC.UpdateAgent");
-            if (OperatingSystem.IsMacOS())
-                agent = Path.Combine(AppContext.BaseDirectory, "HVMC.UpdateAgent");
-            else if (OperatingSystem.IsLinux())
-            {
-                var appDir = Environment.GetEnvironmentVariable("APPDIR");
-                if (!string.IsNullOrWhiteSpace(appDir))
-                    agent = Path.Combine(appDir, "usr", "bin", "HVMC.UpdateAgent");
-            }
-
-            var target = Environment.GetEnvironmentVariable("APPIMAGE");
-            if (OperatingSystem.IsMacOS())
-            {
-                var processPath = Environment.ProcessPath;
-                if (!string.IsNullOrWhiteSpace(processPath))
-                {
-                    var marker = processPath.IndexOf(".app/Contents/MacOS/", StringComparison.Ordinal);
-                    target = marker >= 0 ? processPath[..(marker + 4)] : processPath;
-                }
-            }
-            if (string.IsNullOrWhiteSpace(target) || !File.Exists(agent) || !(File.Exists(target) || (OperatingSystem.IsMacOS() && Directory.Exists(target))))
-            {
-                _log.Info("Background update agent wordt niet geregistreerd: agent of installatiedoel ontbreekt.");
-                return;
-            }
-
-            var start = new ProcessStartInfo
-            {
-                FileName = agent,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            start.ArgumentList.Add("--install");
-            start.ArgumentList.Add("--target");
-            start.ArgumentList.Add(target);
-            start.ArgumentList.Add("--version");
-            start.ArgumentList.Add(App.AppVersion);
-            Process.Start(start);
-        }
-        catch (Exception ex)
-        {
-            _log.Error($"Background update agent registreren mislukt: {ex.Message}");
-        }
-    }
 
     private async Task InitializeAsync()
     {
@@ -174,9 +124,26 @@ public partial class MainWindow : Window
                 if (_playing || _blocked || !ShouldCheckLauncherUpdate())
                     return;
 
-                var updated = await _updates.CheckAndScheduleAsync();
-                if (!updated)
-                    SaveLauncherUpdateCheck();
+                try
+                {
+                    var updated = await _updates.CheckAndScheduleAsync(tryBeginApply: () =>
+                    {
+                        if (_playing || _blocked) return false;
+                        _updateApplying = true;
+                        PlayButton.IsEnabled = false;
+                        return true;
+                    });
+                    if (!updated && !_playing && !_blocked)
+                        SaveLauncherUpdateCheck();
+                }
+                finally
+                {
+                    if (_updateApplying)
+                    {
+                        _updateApplying = false;
+                        PlayButton.IsEnabled = !_playing && !_blocked && !AuthorizationPanel.IsVisible;
+                    }
+                }
             }
         }
         catch (DeviceBlockedException)
@@ -243,7 +210,7 @@ public partial class MainWindow : Window
 
     private async void PlayButton_Click(object? sender, RoutedEventArgs e)
     {
-        if (_playing || _blocked) return;
+        if (_playing || _blocked || _updateApplying) return;
 
         _playing = true;
         PlayButton.IsEnabled = false;
