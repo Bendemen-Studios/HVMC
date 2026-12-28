@@ -17,12 +17,12 @@
             <TextBlock Text="SCHOOL LAUNCHER" FontSize="16" FontWeight="SemiBold" Foreground="#746B5B" HorizontalAlignment="Center" />
         </StackPanel>
 
-        <TextBlock x:Name="StatusText" Grid.Row="1" Text="Klaar om te spelen." FontSize="14" Foreground="#746B5B" TextAlignment="Center" HorizontalAlignment="Center" Margin="0,20,0,20" />
+        <TextBlock x:Name="StatusText" Grid.Row="1" Text="Klaar om te spelen." FontSize="14" Foreground="#746B5B" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Margin="0,20,0,20" />
 
         <StackPanel Grid.Row="2" VerticalAlignment="Center" Margin="55,0">
             <StackPanel x:Name="AuthorizationPanel" Visibility="Collapsed">
-                <TextBlock Text="LICENTIE ACTIVEREN" FontSize="18" FontWeight="Bold" Foreground="#B8871F" HorizontalAlignment="Center" />
-                <TextBlock Text="Plak de licentiecode of activatielink van je beheerder." TextAlignment="Center" TextWrapping="Wrap" Foreground="#746B5B" Margin="0,8,0,14" />
+                <TextBlock x:Name="AuthorizationHeading" Text="LICENTIE ACTIVEREN" FontSize="18" FontWeight="Bold" Foreground="#B8871F" HorizontalAlignment="Center" />
+                <TextBlock x:Name="AuthorizationHint" Text="Plak de licentiecode of activatielink van je beheerder." TextAlignment="Center" TextWrapping="Wrap" Foreground="#746B5B" Margin="0,8,0,14" />
                 <TextBox x:Name="AuthorizationCodeBox" Height="52" FontSize="22" FontWeight="Bold" MaxLength="300" HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Margin="0,0,0,12" />
                 <Button x:Name="AuthorizeButton" Content="LICENTIE ACTIVEREN" Height="58" FontSize="18" FontWeight="Bold" Foreground="#261E0B" Background="#D7A62F" BorderBrush="#B8871F" BorderThickness="1" Click="AuthorizeButton_Click" />
             </StackPanel>
@@ -70,6 +70,10 @@
                            Margin="0,16,0,0" />
             </StackPanel>
         </Border>
+        <ComboBox x:Name="LanguageSwitch" Grid.Row="0" Panel.ZIndex="10" VerticalAlignment="Top" HorizontalAlignment="Right" Width="108" Height="29" AutomationProperties.Name="Language / Taal" ToolTip="Language / Taal">
+            <ComboBoxItem Content="Nederlands" />
+            <ComboBoxItem Content="English" />
+        </ComboBox>
     </Grid>
 </Window>
 
