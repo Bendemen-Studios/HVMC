@@ -235,7 +235,14 @@ jobs:
           if ($item.Length -lt 1MB) { throw "HVMC.exe lijkt ongeldig of te klein ($($item.Length) bytes)." }
           $pe = [IO.File]::ReadAllBytes($exe)
           if ($pe.Length -lt 2 -or $pe[0] -ne 0x4D -or $pe[1] -ne 0x5A) { throw "HVMC.exe heeft geen geldige MZ/PE-header." }
-          Write-Host "Launcher artifact OK: $($item.Length) bytes"
+          $expected = [version](Get-Content -LiteralPath 'version.txt' -Raw).Trim()
+          foreach ($binary in @($exe, "artifacts/UpdateAgent/HVMC.UpdateAgent.exe")) {
+            $actual = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $binary).Path)
+            if ($actual.FileMajorPart -ne $expected.Major -or $actual.FileMinorPart -ne $expected.Minor) {
+              throw "Bestandsversie van $binary is $($actual.FileVersion); verwacht $expected."
+            }
+          }
+          Write-Host "Launcher artifact OK: $($item.Length) bytes, version $expected"
           # Exercise the published single-file EXE itself: verify the bundled
           # agent can be extracted and matches this release, without installing.
           $probe = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--verify-bundled-agent' -PassThru
