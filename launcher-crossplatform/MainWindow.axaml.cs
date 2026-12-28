@@ -1,3 +1,4 @@
+using HVMCLauncher.Localization;
 using System.Diagnostics;
 using System.Text;
 using Avalonia.Controls;
@@ -20,6 +21,41 @@ public partial class MainWindow : Window
     private bool _blocked;
     private bool _contentUpdateFailed;
 
+    private string _statusSource = "Klaar om te spelen.";
+    private string _playSource = "SPELEN";
+
+    private void ApplyLanguage()
+    {
+        AuthorizationHeading.Text = LauncherLanguage.T("LICENTIE ACTIVEREN");
+        AuthorizationHint.Text = LauncherLanguage.T("Plak de licentiecode of activatielink van je beheerder.");
+        AuthorizeButton.Content = LauncherLanguage.T("LICENTIE ACTIVEREN");
+        ExitButton.Content = LauncherLanguage.T("AFSLUITEN");
+        PlayButton.Content = LauncherLanguage.T(_playSource);
+        StatusText.Text = LauncherLanguage.T(_statusSource);
+        var version = Version.TryParse(App.AppVersion, out var releaseVersion)
+            ? $"v{releaseVersion.Major}.{releaseVersion.Minor}" : $"v{App.AppVersion}";
+        VersionText.Text = LauncherLanguage.T("Versie:") + " " + version;
+    }
+
+    private async void LanguageSwitch_SelectionChanged(object? sender, SelectionChangedEventArgs e)
+    {
+        if (LanguageSwitch.SelectedIndex < 0) return;
+        var language = LanguageSwitch.SelectedIndex == 1 ? "en" : "nl";
+        if (!LauncherLanguage.TrySet(language))
+        {
+            LanguageSwitch.SelectedIndex = LauncherLanguage.IsEnglish ? 1 : 0;
+            await ShowErrorAsync("HVMC", "Taal kon niet worden opgeslagen.");
+            return;
+        }
+        ApplyLanguage();
+    }
+
+    private void SetPlayLabel(string source)
+    {
+        _playSource = source;
+        PlayButton.Content = LauncherLanguage.T(source);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
@@ -33,10 +69,9 @@ public partial class MainWindow : Window
         _minecraft = new MinecraftService(_http, _log);
         _updates = new LauncherUpdateService(_http, _log);
 
-        if (Version.TryParse(App.AppVersion, out var releaseVersion))
-            VersionText.Text = $"Versie: v{releaseVersion.Major}.{releaseVersion.Minor}";
-        else
-            VersionText.Text = $"Versie: v{App.AppVersion}";
+        LanguageSwitch.SelectedIndex = LauncherLanguage.IsEnglish ? 1 : 0;
+        LanguageSwitch.SelectionChanged += LanguageSwitch_SelectionChanged;
+        ApplyLanguage();
 
         Opened += async (_, _) => await InitializeAsync();
         Closed += async (_, _) =>
@@ -264,7 +299,7 @@ public partial class MainWindow : Window
                 // Keep the play button visibly disabled while Minecraft is running,
                 // so users cannot mistake an active session for another launch action.
                 PlayButton.IsEnabled = false;
-                PlayButton.Content = "MINECRAFT DRAAIT";
+                SetPlayLabel("MINECRAFT DRAAIT");
                 _accounts.StartLeaseHeartbeat();
                 SetStatus("Minecraft draait.");
 
@@ -302,12 +337,12 @@ public partial class MainWindow : Window
 
             if (!_blocked)
             {
-                PlayButton.Content = "SPELEN";
+                SetPlayLabel("SPELEN");
                 PlayButton.IsEnabled = !AuthorizationPanel.IsVisible;
                 ExitButton.IsEnabled = true;
 
                 if (!AuthorizationPanel.IsVisible &&
-                    !StatusText.Text.StartsWith("Minecraft is gestopt", StringComparison.OrdinalIgnoreCase))
+                    !_statusSource.StartsWith("Minecraft is gestopt", StringComparison.OrdinalIgnoreCase))
                     SetStatus("Klaar om te spelen.");
             }
         }
@@ -416,7 +451,7 @@ public partial class MainWindow : Window
     {
         var dialog = new Window
         {
-            Title = title,
+            Title = LauncherLanguage.T(title),
             Width = 620,
             Height = allowContentRetry ? 360 : 320,
             MinWidth = 520,
@@ -428,7 +463,7 @@ public partial class MainWindow : Window
         var panel = new StackPanel { Margin = new Avalonia.Thickness(24), Spacing = 18 };
         panel.Children.Add(new TextBlock
         {
-            Text = message,
+            Text = LauncherLanguage.T(message),
             TextWrapping = Avalonia.Media.TextWrapping.Wrap
         });
 
@@ -441,7 +476,7 @@ public partial class MainWindow : Window
 
         if (allowContentRetry)
         {
-            var retry = new Button { Content = "OPNIEUW DOWNLOADEN", Width = 190 };
+            var retry = new Button { Content = LauncherLanguage.T("OPNIEUW DOWNLOADEN"), Width = 190 };
             retry.Click += async (_, _) =>
             {
                 dialog.Close();
@@ -504,7 +539,11 @@ public partial class MainWindow : Window
 
     private void ExitButton_Click(object? sender, RoutedEventArgs e) => Close();
 
-    private void SetStatus(string text) =>
-        Dispatcher.UIThread.Post(() => StatusText.Text = text);
+    private void SetStatus(string text)
+    {
+        void Apply() { _statusSource = text; StatusText.Text = LauncherLanguage.T(text); }
+        if (Dispatcher.UIThread.CheckAccess()) Apply();
+        else Dispatcher.UIThread.Post(Apply);
+    }
 }
 
