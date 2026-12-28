@@ -32,5 +32,10 @@
     <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="10.0.0" />
     <None Include="hvmc.ico.b64" CopyToOutputDirectory="Never" />
     <EmbeddedResource Include="..\HVMCUpdater.ps1" Link="HVMCUpdater.ps1" />
+    <!-- Publish the agent first in CI. The portable EXE can then migrate old clients offline. -->
+    <EmbeddedResource Include="..\artifacts\UpdateAgent\HVMC.UpdateAgent.exe"
+                      LogicalName="HVMC.BundledUpdateAgent.exe"
+                      Condition="Exists('..\artifacts\UpdateAgent\HVMC.UpdateAgent.exe')" />
   </ItemGroup>
 </Project>
+
