@@ -26,14 +26,15 @@ DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 SetupIconFile=..\launcher\hvmc.ico
 CloseApplications=force
-CloseApplicationsFilter=HVMC.exe
+CloseApplicationsFilter=HVMC.exe,HVMC.UpdateAgent.exe
 RestartApplications=no
+; Do not queue replacements at Windows restart: a queued stale binary can undo a newer update.
 ; The installer must be able to update HVMC.exe even when the previous launcher
 ; instance is still running. Restart Manager force-closes the old instance first.
 
 [Files]
-Source: "..\artifacts\HVMCLauncher\HVMC.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace
-Source: "..\artifacts\UpdateAgent\HVMC.UpdateAgent.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\artifacts\HVMCLauncher\HVMC.exe"; DestDir: "{app}"
+Source: "..\artifacts\UpdateAgent\HVMC.UpdateAgent.exe"; DestDir: "{app}"
 
 [Registry]
 ; Per-user background updater, started automatically at Windows logon.
@@ -58,6 +59,17 @@ var
 begin
   Result := '';
 
+  { Stop the old background agent first so it cannot change the launcher
+    during installation or keep its own executable locked. }
+  Exec(
+    ExpandConstant('{sys}\taskkill.exe'),
+    '/F /IM "HVMC.UpdateAgent.exe"',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  );
+
   { Explicitly close an already-running HVMC launcher before the executable
     is replaced. This prevents ERROR_SHARING_VIOLATION / code 5 on machines
     where Windows Restart Manager cannot close the WPF process. }
@@ -73,3 +85,4 @@ begin
   { Give Windows/antivirus a moment to release the executable handle. }
   Sleep(750);
 end;
+

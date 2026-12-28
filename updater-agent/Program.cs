@@ -12,6 +12,7 @@ internal static class Program
     private static string Target = "";
     private static string Root = "";
     private static string LogPath = "";
+    private static string? RestartAfterTag;
 
     private static async Task<int> Main(string[] args)
     {
@@ -34,7 +35,7 @@ internal static class Program
             {
                 try { await CheckAndStageAsync(); }
                 catch (Exception ex) { Log($"Controle mislukt: {ex}"); }
-                await Task.Delay(TimeSpan.FromMinutes(5));
+                await Task.Delay(RestartAfterTag is null ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(5));
             }
         }
         catch { return 1; }
@@ -48,7 +49,7 @@ internal static class Program
             return;
         }
 
-        using var response = await Http.GetAsync(ReleaseEndpoint);
+        using var response = await Http.GetAsync(ReleaseEndpoint + "?check=" + Guid.NewGuid().ToString("N"));
         if (!response.IsSuccessStatusCode)
         {
             Log($"Releasecontrole HTTP {(int)response.StatusCode}.");
@@ -59,6 +60,8 @@ internal static class Program
         var root = doc.RootElement;
         var remoteText = root.GetProperty("version").GetString() ?? "";
         var tag = root.GetProperty("sourceRef").GetString() ?? "";
+        var publishedAt = root.GetProperty("publishedAt").GetString();
+        var allowDowngrade = root.TryGetProperty("allowDowngrade", out var flag) && flag.ValueKind == JsonValueKind.True;
         if (!Version.TryParse(remoteText, out var remote) ||
             !string.Equals(tag, $"v{remote.Major}.{remote.Minor}", StringComparison.Ordinal))
         {
@@ -73,11 +76,23 @@ internal static class Program
         var versionComparison = CompareReleaseVersion(remote, local);
         if (versionComparison == 0)
         {
+            RestartAfterTag = null;
             Log($"Launcher is actueel ({local}).");
+            return;
+        }
+        if (versionComparison < 0 && !allowDowngrade)
+        {
+            RestartAfterTag = null;
+            Log("Downgrade geweigerd: geen expliciete toestemming.");
             return;
         }
         if (versionComparison < 0)
             Log($"Door beheerder geselecteerde downgrade: v{local} -> v{remote}.");
+
+        // Reopen only when this update was offered while the launcher was in use.
+        // Silent maintenance while the launcher is already closed stays silent.
+        if (RestartAfterTag != tag) RestartAfterTag = null;
+        if (IsTargetRunning()) RestartAfterTag = tag;
 
         var staged = Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe");
         var marker = staged + ".version";
@@ -114,11 +129,52 @@ internal static class Program
 
         if (IsTargetRunning())
         {
-            Log("HVMC draait nog; installatie wacht tot de launcher is afgesloten.");
-            return;
+            RestartAfterTag = tag;
+            Log("HVMC draait nog; installatie wacht op afsluiten en herstart daarna automatisch.");
+            // Do not kill the application or a Minecraft session. While a
+            // pending update is ready, check closure promptly rather than
+            // waiting another five minutes.
+            for (var i = 0; i < 60 && IsTargetRunning(); i++)
+                await Task.Delay(TimeSpan.FromSeconds(1));
+            if (IsTargetRunning()) return;
         }
 
+        // Reconfirm the selected release after downloading, immediately before replacement.
+        using var confirmation = await Http.GetAsync(ReleaseEndpoint + "?check=" + Guid.NewGuid().ToString("N"));
+        if (!confirmation.IsSuccessStatusCode) return;
+        using var fresh = JsonDocument.Parse(await confirmation.Content.ReadAsStringAsync());
+        var selected = fresh.RootElement;
+        if (selected.GetProperty("sourceRef").GetString() != tag ||
+            selected.GetProperty("publishedAt").GetString() != publishedAt ||
+            (versionComparison < 0 && (!selected.TryGetProperty("allowDowngrade", out var freshFlag) || freshFlag.ValueKind != JsonValueKind.True)))
+        {
+            RestartAfterTag = null;
+            Log("Geselecteerde release is gewijzigd; installatie afgebroken.");
+            return;
+        }
+        // The installed file may have been replaced by another installer while downloading.
+        if (FileVersionInfo.GetVersionInfo(Target).FileVersion != localText || IsTargetRunning()) return;
+        var restart = RestartAfterTag == tag;
         ApplyUpdate(staged, remote);
+        RestartAfterTag = null;
+        if (restart && !IsTargetRunning())
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = Target,
+                    WorkingDirectory = Path.GetDirectoryName(Target)!,
+                    UseShellExecute = true
+                });
+                Log("HVMC is na de update automatisch opnieuw gestart.");
+            }
+            catch (Exception ex)
+            {
+                // A restart error must not roll back a successful installation.
+                Log($"Automatisch herstarten mislukt: {ex.Message}. Start HVMC via de snelkoppeling.");
+            }
+        }
     }
 
     private static int CompareReleaseVersion(Version left, Version right)
@@ -174,24 +230,29 @@ internal static class Program
         if (!IsValidExecutable(swap, version))
             throw new InvalidDataException("Controle van tijdelijk vervangbestand mislukt.");
 
+        var replaced = false;
         try
         {
             if (File.Exists(backup)) File.Delete(backup);
-            File.Move(Target, backup);
-            File.Move(swap, Target);
+            // Same-directory atomic replacement: no interval in which the
+            // shortcut points to a missing executable.
+            File.Replace(swap, Target, backup);
+            replaced = true;
             if (!IsValidExecutable(Target, version))
                 throw new InvalidDataException("De geplaatste launcher heeft niet de verwachte versie.");
             TryDelete(backup);
             TryDelete(staged);
             TryDelete(staged + ".version");
-            Log($"HVMC succesvol bijgewerkt naar {version}. Start de launcher wanneer je wilt spelen.");
+            Log($"HVMC succesvol bijgewerkt naar {version}.");
         }
         catch
         {
-            TryDelete(Target);
-            if (File.Exists(backup)) File.Move(backup, Target);
+            // If replacement itself failed, leave the original EXE untouched.
+            if (replaced && File.Exists(backup))
+                File.Replace(backup, Target, null);
             throw;
         }
+        finally { TryDelete(swap); }
     }
 
     private static void TryDelete(string path)
@@ -208,3 +269,4 @@ internal static class Program
         catch { }
     }
 }
+

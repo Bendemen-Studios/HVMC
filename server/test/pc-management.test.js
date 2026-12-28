@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import Database from 'better-sqlite3';
 import { registerPcManagement } from '../pc-management.js';
+import { initializePcLicenses, licenseUsage } from '../pc-licenses.js';
 
 async function createFixture() {
   const app = express();
@@ -39,6 +40,7 @@ async function createFixture() {
     requirePcWrite,
     reservedAdminUsername: 'test-root'
   });
+  db.prepare('UPDATE pc_license_limits SET seat_limit=100 WHERE scope_id=0').run();
   const server = await new Promise((resolve, reject) => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     instance.on('error', reject);
@@ -161,6 +163,8 @@ function adminHeaders(role = 'admin', organizationId = null) {
 }
 
 async function issueOrgCode(baseUrl, organizationId, role = 'org_admin') {
+  const quota = await fetch(`${baseUrl}/v1/admin/pc-licenses`, {method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({organizationId,limit:10})});
+  assert.equal(quota.status,200);
   const response = await fetch(`${baseUrl}/v1/admin/pc-codes`, {
     method: 'POST',
     headers: adminHeaders(role, organizationId)
@@ -302,4 +306,83 @@ test('organizations cannot be deleted while they own accounts', async () => {
   } finally {
     await fixture.close();
   }
+});
+
+
+test('license migration preserves existing devices, accounts, pending codes and limits on rerun', async () => {
+  const fixture = await createFixture();
+  try {
+    const db = fixture.db;
+    const org = Number(db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Legacy',new Date().toISOString()).lastInsertRowid);
+    const stamp = new Date().toISOString();
+    db.prepare('INSERT INTO accounts(slot,label,organization_id) VALUES(?,?,?)').run('001','Microsoft account',org);
+    db.prepare('INSERT INTO pcs(client_id,name,device_token_hash,organization_id,blocked,created_at) VALUES(?,?,?,?,?,?)').run('old-pc','Old PC','old-hash',org,0,stamp);
+    db.prepare('INSERT INTO pcs(client_id,name,device_token_hash,organization_id,blocked,created_at) VALUES(?,?,?,?,?,?)').run('blocked-pc','Blocked PC','blocked-hash',org,1,stamp);
+    db.prepare('INSERT INTO pcs(client_id,name,device_token_hash,organization_id,deleted,created_at) VALUES(?,?,?,?,?,?)').run('deleted-pc','Deleted PC','deleted-hash',org,1,stamp);
+    db.prepare('INSERT INTO pc_auth_codes(code_hash,expires_at,created_at,organization_id) VALUES(?,?,?,?)').run('pending',new Date(Date.now()+3600000).toISOString(),stamp,org);
+    db.exec('DROP TABLE pc_license_limits; DROP TABLE pc_license_migrations;');
+    initializePcLicenses(db);
+    assert.deepEqual(licenseUsage(db,org),{organizationId:org,limit:3,assigned:2,reserved:1,available:0});
+    assert.equal(db.prepare('SELECT device_token_hash FROM pcs WHERE client_id=?').get('old-pc').device_token_hash,'old-hash');
+    assert.equal(db.prepare('SELECT blocked FROM pcs WHERE client_id=?').get('blocked-pc').blocked,1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM accounts').get().n,1);
+    db.prepare('UPDATE pc_license_limits SET seat_limit=100 WHERE scope_id=?').run(org);
+    initializePcLicenses(db);
+    assert.equal(licenseUsage(db,org).limit,100);
+  } finally { await fixture.close(); }
+});
+
+test('organization license reservation, redemption, expiration, revocation and scope isolation', async () => {
+  const fixture = await createFixture();
+  try {
+    const org = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('School quota',new Date().toISOString()).lastInsertRowid);
+    const other = Number(fixture.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Other school',new Date().toISOString()).lastInsertRowid);
+    const request = (path, method, body, role='admin', scope=null) => fetch(fixture.baseUrl+path,{method,headers:{...adminHeaders(role,scope),'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+    const quota = (limit,role='admin') => request('/v1/admin/pc-licenses','PUT',{organizationId:org,limit},role,org);
+    const issue = () => request('/v1/admin/pc-codes','POST',{},'org_admin',org);
+    assert.equal((await issue()).status,409);
+    assert.equal((await quota(2,'org_admin')).status,403);
+    assert.equal((await quota(2)).status,200);
+    assert.equal((await request('/v1/admin/pc-codes','POST',{organizationId:other},'org_admin',org)).status,403);
+    const attempts = await Promise.all([issue(),issue(),issue()]);
+    assert.equal(attempts.filter(x=>x.status===200).length,2);
+    const [a,b]=await Promise.all(attempts.filter(x=>x.ok).map(x=>x.json()));
+    assert.equal(a.activationPath,'/activate.html#'+a.code);
+    assert.equal(licenseUsage(fixture.db,org).reserved,2);
+    assert.equal((await quota(1)).status,409);
+    assert.equal((await request('/v1/admin/pc-codes/'+b.id,'DELETE',undefined,'org_admin',other)).status,404);
+    assert.equal((await request('/v1/admin/pc-codes/'+b.id,'DELETE',undefined,'org_admin',org)).status,200);
+    assert.equal((await registerPc(fixture.baseUrl,'revoked',b.code)).status,401);
+    const registered = await registerPc(fixture.baseUrl,'licensed',a.code);
+    assert.equal(registered.status,200);
+    const pc=await registered.json();
+    assert.equal(licenseUsage(fixture.db,org).assigned,1);
+    const next=await (await issue()).json();
+    fixture.db.prepare('UPDATE pc_auth_codes SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z',next.id);
+    assert.equal(licenseUsage(fixture.db,org).available,1);
+    assert.equal((await registerPc(fixture.baseUrl,'expired',next.code)).status,401);
+    assert.equal((await request('/v1/admin/pcs/'+pc.pcId,'PATCH',{blocked:true},'org_admin',org)).status,200);
+    assert.equal(licenseUsage(fixture.db,org).assigned,1);
+    assert.equal((await request('/v1/admin/pcs/'+pc.pcId,'PATCH',{organizationId:other})).status,409);
+    assert.equal((await request('/v1/admin/pcs/'+pc.pcId,'DELETE',undefined,'org_admin',org)).status,200);
+    assert.equal(licenseUsage(fixture.db,org).available,2);
+    const r=await request('/v1/admin/pc-licenses','GET',undefined,'org_viewer',org);
+    assert.deepEqual((await r.json()).licenses.map(x=>x.organizationId),[org]);
+  } finally { await fixture.close(); }
+});
+
+test('unlimited quota reserves and assigns seats without a cap; finite conversion cannot undercut usage', async () => {
+  const f=await createFixture();
+  try {
+    const put=limit=>fetch(f.baseUrl+'/v1/admin/pc-licenses',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({organizationId:null,limit})});
+    assert.equal((await put(null)).status,200);
+    assert.equal(licenseUsage(f.db,null).available,null);
+    const code=await issueCode(f.baseUrl);
+    assert.equal((await registerPc(f.baseUrl,'unlimited-pc',code)).status,200);
+    await issueCode(f.baseUrl);
+    assert.equal(licenseUsage(f.db,null).limit,null);
+    assert.equal((await put(1)).status,409);
+    assert.equal((await put(2)).status,200);
+    assert.equal(licenseUsage(f.db,null).available,0);
+  } finally {await f.close();}
 });

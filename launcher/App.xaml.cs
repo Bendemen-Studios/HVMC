@@ -55,10 +55,17 @@ public partial class App : System.Windows.Application
                 {
                     try
                     {
-                        var sourceVersion = System.Reflection.AssemblyName.GetAssemblyName(currentPath).Version;
-                        var installedVersion = System.Reflection.AssemblyName.GetAssemblyName(InstalledExe).Version;
-                        shouldCopyBootstrap = sourceVersion is not null &&
-                            (installedVersion is null || sourceVersion > installedVersion);
+                        // Single-file .NET launchers contain native apphosts:
+                        // AssemblyName.GetAssemblyName cannot inspect them.
+                        // Use the actual embedded Windows executable version,
+                        // exactly like the background update agent.
+                        var sourceText = FileVersionInfo.GetVersionInfo(currentPath).FileVersion;
+                        var installedText = FileVersionInfo.GetVersionInfo(InstalledExe).FileVersion;
+                        shouldCopyBootstrap = Version.TryParse(sourceText, out var sourceVersion) &&
+                            Version.TryParse(installedText, out var installedVersion) &&
+                            (sourceVersion.Major > installedVersion.Major ||
+                             (sourceVersion.Major == installedVersion.Major &&
+                              sourceVersion.Minor > installedVersion.Minor));
                     }
                     catch
                     {
@@ -359,3 +366,4 @@ public partial class App : System.Windows.Application
         "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
 
 }
+

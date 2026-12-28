@@ -22,7 +22,7 @@ public sealed class LauncherUpdateService
 
     private const string ReleaseApi = "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current";
 
-    private sealed record ApprovedRelease(string Version, string SourceRef, string Notes);
+    private sealed record ApprovedRelease(string Version, string SourceRef, string Notes, string? PublishedAt, bool AllowDowngrade);
 
     public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default)
     {
@@ -42,7 +42,7 @@ public sealed class LauncherUpdateService
         ApprovedRelease? approved;
         try
         {
-            using var response = await _http.GetAsync(ReleaseApi, ct);
+            using var response = await _http.GetAsync(ReleaseApi + "?check=" + Guid.NewGuid().ToString("N"), ct);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 _log.Info("Geen goedgekeurde HVMC-launcherrelease beschikbaar; automatische GitHub-updates zijn uitgeschakeld.");
@@ -82,6 +82,11 @@ public sealed class LauncherUpdateService
         if (comparison == 0)
             return false;
 
+        if (comparison < 0 && !approved.AllowDowngrade)
+        {
+            _log.Info("Downgrade geweigerd: geen expliciete toestemming.");
+            return false;
+        }
         if (comparison < 0)
             _log.Info($"Door beheerder geselecteerde downgrade: v{current} -> v{remote}.");
         else
@@ -140,6 +145,12 @@ public sealed class LauncherUpdateService
             await VerifyReleaseChecksumAsync(tag, asset, temp, ct);
 
             // Current GitHub releases publish native executables/AppImages.
+            using var confirmation = await _http.GetAsync(ReleaseApi + "?check=" + Guid.NewGuid().ToString("N"), ct);
+            confirmation.EnsureSuccessStatusCode();
+            var fresh = await confirmation.Content.ReadFromJsonAsync<ApprovedRelease>(cancellationToken: ct);
+            if (fresh is null || fresh.SourceRef != tag || fresh.PublishedAt != approved.PublishedAt ||
+                (comparison < 0 && !fresh.AllowDowngrade))
+                throw new InvalidOperationException("Geselecteerde release gewijzigd; update afgebroken.");
             var replacement = temp;
             await ScheduleReplacementAsync(replacement, currentPath);
             return true;

@@ -61,9 +61,15 @@ public sealed class AccountPoolClient : IDisposable
 
     public async Task AuthorizeAsync(string code, CancellationToken ct = default)
     {
-        code = code.Trim().ToUpperInvariant();
-        if (code.Length != 10)
-            throw new InvalidOperationException("Vul de 10-karakter HVMC pc-autorisatiecode in.");
+        code = code.Trim();
+        if (Uri.TryCreate(code, UriKind.Absolute, out var activationUri) &&
+            activationUri.Scheme == Uri.UriSchemeHttps && activationUri.IsDefaultPort &&
+            activationUri.Host.Equals("accounts.hvmc.nl", StringComparison.OrdinalIgnoreCase) &&
+            activationUri.AbsolutePath.Equals("/activate.html", StringComparison.Ordinal))
+            code = activationUri.Fragment.TrimStart('#');
+        code = code.ToUpperInvariant();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Z0-9]{10}$"))
+            throw new InvalidOperationException("Vul de 10-karakter HVMC licentiecode of activatielink in.");
 
         using var content = JsonContent.Create(new
         {

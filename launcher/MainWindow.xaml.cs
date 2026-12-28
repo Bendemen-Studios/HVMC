@@ -147,7 +147,7 @@ public partial class MainWindow : Window
         {
             AuthorizationPanel.Visibility = Visibility.Visible;
             PlayButton.IsEnabled = false;
-            SetStatus("Deze pc moet eenmalig worden geautoriseerd.");
+            SetStatus("Activeer eenmalig de licentie voor deze pc.");
         }
         else
         {
@@ -236,7 +236,7 @@ public partial class MainWindow : Window
         if (response.StatusCode != System.Net.HttpStatusCode.NotFound && response.StatusCode != System.Net.HttpStatusCode.Unauthorized && response.StatusCode != System.Net.HttpStatusCode.Forbidden) throw new InvalidOperationException(GetError(json));
         AuthorizationPanel.Visibility = Visibility.Visible;
         AuthorizationCodeBox.Focus();
-        SetStatus("Deze pc moet eenmalig worden geautoriseerd.");
+        SetStatus("Activeer eenmalig de licentie voor deze pc.");
         return false;
     }
 
@@ -245,8 +245,14 @@ public partial class MainWindow : Window
         AuthorizeButton.IsEnabled = false;
         try
         {
-            var code = AuthorizationCodeBox.Text.Trim().ToUpperInvariant();
-            if (code.Length != 10) throw new InvalidOperationException("Vul de 10-karakter HVMC pc-autorisatiecode in.");
+            var code = AuthorizationCodeBox.Text.Trim();
+            if (Uri.TryCreate(code, UriKind.Absolute, out var activationUri) &&
+                activationUri.Scheme == Uri.UriSchemeHttps && activationUri.IsDefaultPort &&
+                activationUri.Host.Equals("accounts.hvmc.nl", StringComparison.OrdinalIgnoreCase) &&
+                activationUri.AbsolutePath.Equals("/activate.html", StringComparison.Ordinal))
+                code = activationUri.Fragment.TrimStart('#');
+            code = code.ToUpperInvariant();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Z0-9]{10}$")) throw new InvalidOperationException("Vul de 10-karakter HVMC licentiecode of activatielink in.");
             _clientId ??= GetStableClientId();
             var name = Environment.MachineName;
             using var content = new StringContent(JsonSerializer.Serialize(new { clientId = _clientId, code, name }), Encoding.UTF8, "application/json");
@@ -808,11 +814,13 @@ public partial class MainWindow : Window
         }
 
         string? approvedTag = null;
+        string? publishedAt = null;
+        bool allowDowngrade = false;
         try
         {
             using var versionCts = new CancellationTokenSource(LauncherVersionCheckTimeout);
             using var versionResponse = await _http.GetAsync(
-                "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current",
+                "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current?check=" + Guid.NewGuid().ToString("N"),
                 versionCts.Token);
 
             if (versionResponse.StatusCode == System.Net.HttpStatusCode.NotFound)
@@ -830,6 +838,8 @@ public partial class MainWindow : Window
             var root = releaseJson.RootElement;
             var remoteText = root.GetProperty("version").GetString() ?? "";
             approvedTag = root.GetProperty("sourceRef").GetString();
+            publishedAt = root.GetProperty("publishedAt").GetString();
+            allowDowngrade = root.TryGetProperty("allowDowngrade", out var flag) && flag.ValueKind == JsonValueKind.True;
             if (!Version.TryParse(remoteText, out var parsedRemoteVersion) ||
                 approvedTag != $"v{parsedRemoteVersion.Major}.{parsedRemoteVersion.Minor}")
             {
@@ -855,6 +865,11 @@ public partial class MainWindow : Window
             return false;
         }
 
+        if (remoteVersion < currentVersion && !allowDowngrade)
+        {
+            WriteLauncherLog("Downgrade geweigerd: geen expliciete toestemming van het releasebeheer.");
+            return false;
+        }
         if (remoteVersion < currentVersion)
             WriteLauncherLog($"Goedgekeurde launcher-downgrade geselecteerd: {currentVersion} -> {remoteVersion}.");
 
@@ -985,6 +1000,16 @@ public partial class MainWindow : Window
                     "De bestaande launcher blijft behouden om een update-/downgradeloop te voorkomen.");
             }
 
+            using (var confirmation = await _http.GetAsync("https://accounts.hvmc.nl/v1/launcher/releases/launcher/current?check=" + Guid.NewGuid().ToString("N")))
+            {
+                confirmation.EnsureSuccessStatusCode();
+                using var fresh = JsonDocument.Parse(await confirmation.Content.ReadAsStringAsync());
+                var selected = fresh.RootElement;
+                if (selected.GetProperty("sourceRef").GetString() != tag ||
+                    selected.GetProperty("publishedAt").GetString() != publishedAt ||
+                    (remoteVersion < currentVersion && (!selected.TryGetProperty("allowDowngrade", out var freshFlag) || freshFlag.ValueKind != JsonValueKind.True)))
+                    throw new InvalidOperationException("Geselecteerde release is gewijzigd; update afgebroken.");
+            }
             WriteLauncherLog($"Geselecteerde release bevestigd: {currentVersion.Major}.{currentVersion.Minor} -> {remoteVersion.Major}.{remoteVersion.Minor}.");
             SetStatus($"HVMC {tag} is gedownload. Launcher wordt stil bijgewerkt...");
             if (_playInProgress)
@@ -1538,3 +1563,4 @@ public partial class MainWindow : Window
     private sealed record PcRegistrationResponse(string DeviceToken);
     private sealed record LeaseResponse(string LeaseId, string Username, string MinecraftAccessToken, string Uuid, string? Xuid, string AccountName);
 }
+

@@ -9,6 +9,9 @@
     <PublishSingleFile>true</PublishSingleFile>
     <PublishTrimmed>false</PublishTrimmed>
     <AssemblyName>HVMC.UpdateAgent</AssemblyName>
-    <Version>1.0.0</Version>
+    <HVMCVersion>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\version.txt').Trim())</HVMCVersion>
+    <Version>$(HVMCVersion)</Version>
+    <FileVersion>$(HVMCVersion)</FileVersion>
   </PropertyGroup>
 </Project>
+

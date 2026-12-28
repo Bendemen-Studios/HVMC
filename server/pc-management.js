@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
+import { initializePcLicenses, licenseUsage, setLicenseLimit } from './pc-licenses.js';
 
 // HVMC PC authorization, organization and scoped administrator management.
 const PC_ONLINE_MS = 90_000;
-const PC_CODE_TTL_MS = 15 * 60_000;
+const PC_CODE_TTL_MS = 7 * 24 * 60 * 60_000;
 const PC_CODE_RE = /^[A-Z0-9]{10}$/;
 const DEVICE_TOKEN_HEADER = 'x-hvmc-device-token';
 
@@ -62,6 +63,8 @@ export function registerPcManagement(app, db, {
   `);
   try { db.exec('ALTER TABLE pc_auth_codes ADD COLUMN organization_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL'); } catch {}
 
+  initializePcLicenses(db);
+
   const hash = value => crypto.createHash('sha256').update(String(value)).digest('hex');
   const now = () => new Date().toISOString();
   const cleanup = () => db.prepare('DELETE FROM pc_auth_codes WHERE expires_at<=? OR used_at IS NOT NULL').run(now());
@@ -93,19 +96,75 @@ export function registerPcManagement(app, db, {
     return pc;
   }
 
+  function requestedScope(req, res, raw) {
+    const principal = req.adminPrincipal;
+    const id = raw === undefined ? principal.organizationId : raw;
+    if (id !== null && (!Number.isSafeInteger(id) || id <= 0 ||
+        !db.prepare('SELECT 1 FROM organizations WHERE id=?').get(id))) {
+      res.status(400).json({ error: 'Ongeldige organisatie.' });
+      return undefined;
+    }
+    if (principal.role !== 'admin' && id !== principal.organizationId) {
+      res.status(403).json({ error: 'Geen toegang tot deze organisatie.' });
+      return undefined;
+    }
+    return id;
+  }
+
+  app.get('/v1/admin/pc-licenses', (req, res) => {
+    if (!requirePcRead(req, res)) return;
+    const principal = req.adminPrincipal;
+    const scopes = principal.role === 'admin'
+      ? [{ id: null, name: 'Centrale pool' }, ...db.prepare('SELECT id,name FROM organizations ORDER BY name').all()]
+      : db.prepare('SELECT id,name FROM organizations WHERE id=?').all(principal.organizationId);
+    const stamp = now();
+    res.json({ licenses: scopes.map(scope => ({
+      name: scope.name, ...licenseUsage(db, scope.id, stamp),
+      accounts: db.prepare('SELECT COUNT(*) AS n FROM accounts WHERE organization_id IS ?').get(scope.id).n,
+      invitations: db.prepare('SELECT id,created_at,expires_at FROM pc_auth_codes WHERE organization_id IS ? AND used_at IS NULL AND expires_at>? ORDER BY created_at DESC').all(scope.id, stamp)
+    })) });
+  });
+
+  app.put('/v1/admin/pc-licenses', (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const id = requestedScope(req, res, req.body?.organizationId);
+    if (id === undefined) return;
+    const limit = req.body?.limit;
+    if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000000))
+      return res.status(400).json({ error: 'Vul een geldig licentietegoed in (0–1000000).' });
+    if (!setLicenseLimit(db, id, limit))
+      return res.status(409).json({ error: 'Het tegoed mag niet lager zijn dan toegewezen en gereserveerde licenties.' });
+    res.json({ ok: true, ...licenseUsage(db, id) });
+  });
+
+  app.delete('/v1/admin/pc-codes/:id', (req, res) => {
+    if (!requirePcWrite(req, res)) return;
+    const row = db.prepare('SELECT id,organization_id FROM pc_auth_codes WHERE id=? AND used_at IS NULL AND expires_at>?').get(Number(req.params.id), now());
+    if (!row || (req.adminPrincipal.role !== 'admin' && row.organization_id !== req.adminPrincipal.organizationId))
+      return res.status(404).json({ error: 'Uitnodiging niet gevonden.' });
+    db.prepare('DELETE FROM pc_auth_codes WHERE id=? AND used_at IS NULL').run(row.id);
+    res.json({ ok: true });
+  });
+
   app.post('/v1/admin/pc-codes', (req, res) => {
     if (!requirePcWrite(req, res)) return;
-    cleanup();
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code;
-    do {
-      code = Array.from({ length: 10 }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
-    } while (db.prepare('SELECT 1 FROM pc_auth_codes WHERE code_hash=?').get(hash(code)));
-    const expiresAt = new Date(Date.now() + PC_CODE_TTL_MS).toISOString();
-    const organizationId = req.adminPrincipal.organizationId;
-    db.prepare('INSERT INTO pc_auth_codes(code_hash,expires_at,created_at,organization_id) VALUES(?,?,?,?)')
-      .run(hash(code), expiresAt, now(), organizationId);
-    res.json({ ok: true, code, expiresAt });
+    const organizationId = requestedScope(req, res, req.body?.organizationId);
+    if (organizationId === undefined) return;
+    const result = db.transaction(() => {
+      cleanup();
+      if (licenseUsage(db, organizationId).available === 0) return null;
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code;
+      do {
+        code = Array.from({ length: 10 }, () => alphabet[crypto.randomInt(alphabet.length)]).join('');
+      } while (db.prepare('SELECT 1 FROM pc_auth_codes WHERE code_hash=?').get(hash(code)));
+      const expiresAt = new Date(Date.now() + PC_CODE_TTL_MS).toISOString();
+      const info = db.prepare('INSERT INTO pc_auth_codes(code_hash,expires_at,created_at,organization_id) VALUES(?,?,?,?)')
+        .run(hash(code), expiresAt, now(), organizationId);
+      return { ok: true, id: Number(info.lastInsertRowid), code, expiresAt, activationPath: '/activate.html#' + code };
+    }).immediate();
+    if (!result) return res.status(409).json({ error: 'Geen vrije PC-licenties. Vraag de HVMC-beheerder om meer licenties.' });
+    res.set('Cache-Control', 'no-store').json(result);
   });
 
   app.post('/v1/launcher/pc/register', (req, res) => {
@@ -114,17 +173,13 @@ export function registerPcManagement(app, db, {
     const code = String(req.body?.code || '').trim().toUpperCase();
     const name = String(req.body?.name || 'HVMC-PC').trim().slice(0, 120) || 'HVMC-PC';
     if (!clientId || !PC_CODE_RE.test(code)) return res.status(400).json({ error: 'Ongeldige autorisatiecode.' });
-    const existing = db.prepare('SELECT * FROM pcs WHERE client_id=?').get(clientId);
-    if (existing && existing.deleted === 0) {
-      return res.status(409).json({ error: existing.blocked ? 'Deze pc is geblokkeerd.' : 'Deze pc is al geautoriseerd.' });
-    }
-    const auth = db.prepare('SELECT * FROM pc_auth_codes WHERE code_hash=? AND used_at IS NULL AND expires_at>?')
-      .get(hash(code), now());
-    if (!auth) return res.status(401).json({ error: 'Autorisatiecode is ongeldig of verlopen.' });
-
     const token = crypto.randomBytes(32).toString('base64url');
     const stamp = now();
     const id = db.transaction(() => {
+      const existing = db.prepare('SELECT * FROM pcs WHERE client_id=?').get(clientId);
+      if (existing && !existing.deleted) return -1;
+      const auth = db.prepare('SELECT * FROM pc_auth_codes WHERE code_hash=? AND used_at IS NULL AND expires_at>?').get(hash(code), stamp);
+      if (!auth) return null;
       const consumed = db.prepare('UPDATE pc_auth_codes SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>?')
         .run(stamp, auth.id, stamp);
       if (!consumed.changes) return null;
@@ -136,8 +191,9 @@ export function registerPcManagement(app, db, {
       const info = db.prepare('INSERT INTO pcs (client_id,name,device_token_hash,organization_id,created_at,last_seen_at) VALUES(?,?,?,?,?,?)')
         .run(clientId, name, hash(token), auth.organization_id ?? null, stamp, stamp);
       return Number(info.lastInsertRowid);
-    })();
-    if (!id) return res.status(409).json({ error: 'Autorisatiecode is al gebruikt.' });
+    }).immediate();
+    if (id === -1) return res.status(409).json({ error: 'Deze pc is al geautoriseerd of geblokkeerd.' });
+    if (!id) return res.status(401).json({ error: 'Licentiecode is ongeldig, verlopen of al gebruikt.' });
     res.json({ ok: true, pcId: id, clientId, name, deviceToken: token });
   });
 
@@ -199,8 +255,16 @@ export function registerPcManagement(app, db, {
     if (db.prepare('SELECT 1 FROM accounts WHERE organization_id=? LIMIT 1').get(id)) {
       return res.status(409).json({ error: 'Verplaats eerst alle accounts uit deze organisatie voordat je de organisatie verwijdert.' });
     }
-    db.prepare('DELETE FROM admin_sessions WHERE organization_id=?').run(id);
-    db.prepare('DELETE FROM organizations WHERE id=?').run(id);
+    const deleted = db.transaction(() => {
+      const usage = licenseUsage(db, id);
+      if (usage.assigned || usage.reserved) return false;
+      db.prepare('DELETE FROM pc_auth_codes WHERE organization_id=?').run(id);
+      db.prepare('DELETE FROM admin_sessions WHERE organization_id=?').run(id);
+      db.prepare('DELETE FROM organizations WHERE id=?').run(id);
+      db.prepare('DELETE FROM pc_license_limits WHERE scope_id=?').run(id);
+      return true;
+    }).immediate();
+    if (!deleted) return res.status(409).json({ error: 'Verplaats of verwijder eerst alle PC-licenties en trek openstaande uitnodigingen in.' });
     res.json({ ok: true });
   });
 
@@ -299,8 +363,16 @@ export function registerPcManagement(app, db, {
     if (organizationId !== null && !db.prepare('SELECT 1 FROM organizations WHERE id=?').get(organizationId)) {
       return res.status(400).json({ error: 'Organisatie bestaat niet.' });
     }
-    db.prepare('UPDATE pcs SET name=?,blocked=?,organization_id=? WHERE id=?').run(name, blocked, organizationId, id);
-    if (blocked) db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+    const updated = db.transaction(() => {
+      const current = db.prepare('SELECT organization_id FROM pcs WHERE id=? AND deleted=0').get(id);
+      if (!current) return false;
+      const moved = organizationId !== current.organization_id;
+      if (moved && licenseUsage(db, organizationId).available === 0) return false;
+      db.prepare('UPDATE pcs SET name=?,blocked=?,organization_id=? WHERE id=?').run(name, blocked, organizationId, id);
+      if (blocked || moved) db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+      return true;
+    }).immediate();
+    if (!updated) return res.status(409).json({ error: 'PC niet beschikbaar of geen vrije licentie in de doelorganisatie.' });
     res.json({ ok: true });
   });
 
@@ -312,9 +384,11 @@ export function registerPcManagement(app, db, {
     if (!pc || (principal.role !== 'admin' && pc.organization_id !== principal.organizationId)) {
       return res.status(404).json({ error: 'PC niet gevonden.' });
     }
-    db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
-    db.prepare('UPDATE pcs SET deleted=1,blocked=1,device_token_hash=? WHERE id=?')
-      .run(hash(crypto.randomBytes(32).toString('base64url')), id);
+    db.transaction(() => {
+      db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+      db.prepare('UPDATE pcs SET deleted=1,blocked=1,device_token_hash=? WHERE id=?')
+        .run(hash(crypto.randomBytes(32).toString('base64url')), id);
+    }).immediate();
     res.json({ ok: true });
   });
 
@@ -325,3 +399,4 @@ export function registerPcManagement(app, db, {
     next();
   });
 }
+
