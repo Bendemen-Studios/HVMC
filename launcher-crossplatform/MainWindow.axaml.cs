@@ -104,7 +104,7 @@ public partial class MainWindow : Window
         PlayButton.IsEnabled = !string.IsNullOrWhiteSpace(_accounts.DeviceToken);
         AuthorizationPanel.IsVisible = string.IsNullOrWhiteSpace(_accounts.DeviceToken);
         SetStatus(AuthorizationPanel.IsVisible
-            ? "Deze pc moet eenmalig worden geautoriseerd."
+            ? "Activeer eenmalig de licentie voor deze pc."
             : "Klaar om te spelen.");
 
         _ = InitializeStartupChecksAsync();
@@ -123,7 +123,7 @@ public partial class MainWindow : Window
                     {
                         AuthorizationPanel.IsVisible = true;
                         PlayButton.IsEnabled = false;
-                        SetStatus("Deze pc moet eenmalig worden geautoriseerd.");
+                        SetStatus("Activeer eenmalig de licentie voor deze pc.");
                     });
                     return;
                 }
@@ -188,7 +188,7 @@ public partial class MainWindow : Window
             AuthorizationPanel.IsVisible = false;
             PlayButton.IsEnabled = true;
             _accounts.StartPcHeartbeat();
-            SetStatus("Pc geautoriseerd. Klaar om te spelen.");
+            SetStatus("PC-licentie geactiveerd. Klaar om te spelen.");
         }
         catch (DeviceBlockedException)
         {
@@ -221,7 +221,7 @@ public partial class MainWindow : Window
             if (!await _accounts.EnsureAuthorizedAsync())
             {
                 AuthorizationPanel.IsVisible = true;
-                SetStatus("Deze pc moet eenmalig worden geautoriseerd.");
+                SetStatus("Activeer eenmalig de licentie voor deze pc.");
                 return;
             }
 
@@ -507,3 +507,4 @@ public partial class MainWindow : Window
     private void SetStatus(string text) =>
         Dispatcher.UIThread.Post(() => StatusText.Text = text);
 }
+
