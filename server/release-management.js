@@ -196,6 +196,15 @@ async function fetchGitHubCandidates(channel, query = '', filters = {}) {
   return items;
 }
 
+// Only a deliberate change to a lower launcher version authorizes downgrades.
+export function isLauncherDowngrade(previous, next) {
+  const pattern = /^\d+\.\d+$/;
+  if (!pattern.test(previous || '') || !pattern.test(next || '')) return false;
+  const [a,b] = previous.split('.').map(Number);
+  const [c,d] = next.split('.').map(Number);
+  return c < a || (c === a && d < b);
+}
+
 export function registerReleaseManagement(app, db, { requireAdmin }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS release_versions (
@@ -221,6 +230,8 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
   if (!releaseColumns.includes('fabric_profile')) db.exec('ALTER TABLE release_versions ADD COLUMN fabric_profile TEXT');
   if (!releaseColumns.includes('content_folder')) db.exec('ALTER TABLE release_versions ADD COLUMN content_folder TEXT');
 
+  if (!db.prepare('PRAGMA table_info(release_channels)').all().some(column => column.name === 'allow_downgrade'))
+    db.exec('ALTER TABLE release_channels ADD COLUMN allow_downgrade INTEGER NOT NULL DEFAULT 0 CHECK(allow_downgrade IN (0,1))');
   const ensureChannel = db.prepare('INSERT OR IGNORE INTO release_channels(channel,current_release_id) VALUES (?,NULL)');
   ensureChannel.run('launcher');
   ensureChannel.run('modpack');
@@ -229,11 +240,12 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     const channel = String(req.params.channel || '').toLowerCase();
     if (!CHANNELS.has(channel)) return res.status(404).json({ error: 'Updatekanaal niet gevonden.' });
     const release = db.prepare(`
-      SELECT r.id,r.channel,r.version,r.source_ref AS sourceRef,r.notes,r.minecraft_version AS minecraftVersion,r.fabric_profile AS fabricProfile,r.content_folder AS contentFolder,r.published_at AS publishedAt
+      SELECT r.id,r.channel,r.version,r.source_ref AS sourceRef,r.notes,r.minecraft_version AS minecraftVersion,r.fabric_profile AS fabricProfile,r.content_folder AS contentFolder,r.published_at AS publishedAt,c.allow_downgrade AS allowDowngrade
       FROM release_channels c JOIN release_versions r ON r.id=c.current_release_id
       WHERE c.channel=? AND r.status='published'
     `).get(channel);
-    res.set('Cache-Control', 'no-store, max-age=0');
+    res.set('Cache-Control', 'no-store, no-cache, max-age=0, must-revalidate');
+    res.set('Pragma', 'no-cache');
     if (!release) return res.status(404).json({ error: 'Er is nog geen goedgekeurde versie gepubliceerd.' });
     if (channel === 'modpack' && (!release.minecraftVersion || !release.fabricProfile)) {
       try {
@@ -245,6 +257,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
         return res.status(503).json({ error: 'Minecraft-versie van de huidige modpack kon niet uit de modlijst worden bepaald: ' + error.message });
       }
     }
+    release.allowDowngrade = release.allowDowngrade === 1;
     res.json(release);
   });
 
@@ -315,14 +328,15 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
       return res.status(409).json({ error: 'Publicatie geblokkeerd: ' + (error.message || 'validatie mislukt.') });
     }
     const publish = db.transaction(() => {
-      const previous = db.prepare('SELECT current_release_id FROM release_channels WHERE channel=?').get(candidate.channel);
+      const previous = db.prepare('SELECT c.current_release_id,r.version FROM release_channels c LEFT JOIN release_versions r ON r.id=c.current_release_id WHERE c.channel=?').get(candidate.channel);
+      const allowDowngrade = candidate.channel === 'launcher' && isLauncherDowngrade(previous?.version,candidate.version) ? 1 : 0;
       if (previous?.current_release_id && previous.current_release_id !== id)
         db.prepare("UPDATE release_versions SET status='superseded' WHERE id=? AND status='published'").run(previous.current_release_id);
       const publishedAt = new Date().toISOString();
       db.prepare("UPDATE release_versions SET status='published',published_at=? WHERE id=?").run(publishedAt,id);
-      db.prepare('UPDATE release_channels SET current_release_id=? WHERE channel=?').run(id,candidate.channel);
+      db.prepare('UPDATE release_channels SET current_release_id=?,allow_downgrade=? WHERE channel=?').run(id,allowDowngrade,candidate.channel);
     });
-    publish();
+    publish.immediate();
     res.json({ ok: true, id, channel: candidate.channel, publishedAt: new Date().toISOString() });
   });
 
@@ -334,3 +348,4 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     res.json({ ok: true });
   });
 }
+
