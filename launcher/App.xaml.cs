@@ -1,3 +1,4 @@
+using HVMCLauncher.Localization;
 using System.IO;
 using Microsoft.Win32;
 using System.Diagnostics;
@@ -338,7 +339,7 @@ public partial class App : System.Windows.Application
     {
         var dialog = new Window
         {
-            Title = title,
+            Title = LauncherLanguage.T(title),
             Width = 760,
             Height = 520,
             MinWidth = 520,
@@ -356,7 +357,7 @@ public partial class App : System.Windows.Application
 
         var heading = new System.Windows.Controls.TextBlock
         {
-            Text = title,
+            Text = LauncherLanguage.T(title),
             FontSize = 20,
             FontWeight = FontWeights.Bold,
             Foreground = new System.Windows.Media.SolidColorBrush(
@@ -368,7 +369,7 @@ public partial class App : System.Windows.Application
 
         var details = new System.Windows.Controls.TextBlock
         {
-            Text = ex.Message,
+            Text = LauncherLanguage.T(ex.Message),
             TextWrapping = TextWrapping.Wrap,
             FontSize = 15,
             Foreground = new System.Windows.Media.SolidColorBrush(
@@ -405,7 +406,7 @@ public partial class App : System.Windows.Application
 
         var close = new System.Windows.Controls.Button
         {
-            Content = "AFSLUITEN",
+            Content = LauncherLanguage.T("AFSLUITEN"),
             Width = 110,
             Height = 40,
             Margin = new Thickness(0, 14, 0, 0),
@@ -418,7 +419,7 @@ public partial class App : System.Windows.Application
         {
             var retry = new System.Windows.Controls.Button
             {
-                Content = retryText,
+                Content = LauncherLanguage.T(retryText),
                 Width = 190,
                 Height = 40,
                 Margin = new Thickness(0, 14, 10, 0),
