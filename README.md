@@ -103,3 +103,40 @@ Mail then to info@bendemen.nl
 - ✅ 2FA Login
 - ✅ Automatic Mailing
 - ⭕ Mail Theming
+
+
+## PC licenses and school invitations
+
+PC licenses and licensed Minecraft accounts are independent. For example, a school
+can have 100 registered PCs and 50 linked Minecraft accounts. At most 50 PCs can
+play at the same time (and fewer if accounts are unavailable). Each PC can activate
+one license; no Minecraft account is permanently assigned to a PC.
+
+- In **PC-licenties** the HVMC administrator sets each organization's seat limit,
+  including the central pool. Organization managers can issue invitations from
+  their remaining allocation; viewers cannot.
+- A single-use invitation reserves one seat for seven days. The manager copies
+  the code or activation link, or opens a prefilled email in their own mail app.
+  The recipient opens the link and copies the code into the launcher, or pastes
+  the link directly in the updated desktop launcher. Earlier clients can still
+  use the ten-character code.
+- A consumed invitation becomes a registered PC license. Expired or revoked
+  invitations free the reserved seat. Deleting a PC frees its seat and revokes
+  its device token; blocking a PC retains its allocated seat.
+- The initial migration automatically counts existing non-deleted PCs and
+  unexpired invitations per organization, preserving IDs, tokens, blocked
+  status, Minecraft accounts and organization assignments. Existing PCs do not
+  have to activate again. Initial limits equal the existing allocation (new
+  organizations begin at zero); increase the limit in the dashboard before
+  issuing extra licenses. Repeated starts do not reset limits.
+
+### Account-pool upgrade (existing deployment)
+
+Back up the live SQLite database using SQLite's online backup API (for example
+`sqlite3 /opt/hvmc-account-pool/data/hvmc-pool.db ".backup /root/hvmc-before-licenses.db"`).
+Make sure permissions restrict the backup to the administrator. Deploy the
+updated `server/` directory, including `pc-licenses.js` and the public pages;
+keep the existing `.env`, database, encryption key and content. Restart the
+`hvmc-account-pool` service and verify the account and PC counts and the new
+license table. The migration is additive and transactional; never overwrite
+the live database with an empty database or copy an active SQLite WAL separately.
