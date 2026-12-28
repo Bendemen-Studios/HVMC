@@ -18,13 +18,26 @@ app.use(express.json({ limit: '32kb' }));
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-app.use(express.static(path.join(__dirname, 'public'), { index: false, dotfiles: 'deny' }));
+// The shared login remains public, but authenticated organization administrators
+// never receive the central dashboard or organization-administrator management page.
+function noStorePage(res) {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.set('Pragma', 'no-cache');
+  res.set('Expires', '0');
+}
+function centralPage(req, res, file, allowLogin = false) {
+  noStorePage(res);
+  const principal = getAdminPrincipal(req);
+  if (principal && principal.role !== 'admin') return res.redirect('/admin/pcs');
+  if (!principal && !allowLogin) return res.redirect('/admin');
+  return res.sendFile(path.join(__dirname, 'public', file));
+}
 app.get('/', (_req, res) => res.redirect('/admin'));
-app.get('/admin', (_req, res) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); res.set('Pragma', 'no-cache'); res.set('Expires', '0'); res.sendFile(path.join(__dirname, 'public', 'admin.html')); });
-app.get('/admin/', (_req, res) => res.redirect('/admin'));
-app.get('/profile', (_req, res) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); res.sendFile(path.join(__dirname, 'public', 'profile.html')); });
-app.get('/admin/pcs', (_req, res) => { res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate'); res.set('Pragma', 'no-cache'); res.set('Expires', '0'); res.sendFile(path.join(__dirname, 'public', 'pc-admin.html')); });
-app.get('/admin/pcs/', (_req, res) => res.redirect('/admin/pcs'));
+app.get(['/admin', '/admin/', '/admin.html'], (req, res) => centralPage(req, res, 'admin.html', true));
+app.get('/org-admins.html', (req, res) => centralPage(req, res, 'org-admins.html'));
+app.get('/profile', (_req, res) => { noStorePage(res); res.sendFile(path.join(__dirname, 'public', 'profile.html')); });
+app.get(['/admin/pcs', '/admin/pcs/', '/pc-admin.html'], (_req, res) => { noStorePage(res); res.sendFile(path.join(__dirname, 'public', 'pc-admin.html')); });
+app.use(express.static(path.join(__dirname, 'public'), { index: false, dotfiles: 'deny', redirect: false }));
 
 const PORT = Number(process.env.PORT || 8080);
 const DB_PATH = process.env.DB_PATH || './hvmc-pool.db';
@@ -239,11 +252,11 @@ function getAdminPrincipal(req) {
     return { username: ADMIN_USERNAME, role: 'admin', organizationId: null };
   }
 
-  const candidates = [];
+  // An explicit bearer token must never silently inherit a different (possibly
+  // global-admin) session from a browser cookie when that token is invalid.
   const bearer = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
   const cookieToken = getCookie(req, 'hvmc_admin_session');
-  if (bearer) candidates.push(bearer);
-  if (cookieToken && cookieToken !== bearer) candidates.push(cookieToken);
+  const candidates = bearer ? [bearer] : (cookieToken ? [cookieToken] : []);
 
   for (const token of candidates) {
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
@@ -258,6 +271,22 @@ function getAdminPrincipal(req) {
       sessions.delete(token);
       db.prepare('DELETE FROM admin_sessions WHERE token_hash=?').run(tokenHash);
       continue;
+    }
+    // Fail closed on old/orphaned/mis-scoped sessions. Check the current
+    // organization and role on every request, not just at initial login.
+    if (session.role === 'admin') {
+      if (session.organizationId != null || session.username !== ADMIN_USERNAME) continue;
+    } else {
+      const current = db.prepare(`SELECT a.role,a.active,a.organization_id
+        FROM organization_admins a JOIN organizations o ON o.id=a.organization_id
+        WHERE a.username=?`).get(session.username);
+      if (!current || !current.active || !['org_admin','org_viewer'].includes(session.role) ||
+          session.organizationId == null || current.organization_id !== Number(session.organizationId) ||
+          current.role !== session.role) {
+        db.prepare('DELETE FROM admin_sessions WHERE token_hash=?').run(tokenHash);
+        sessions.delete(token);
+        continue;
+      }
     }
     const principal = {
       username: session.username,
@@ -850,7 +879,7 @@ app.post('/v1/launcher/lease/heartbeat', (req, res) => {
   const leaseId = String(req.body?.leaseId || '');
   const clientId = String(req.body?.clientId || '').slice(0, 200);
   if (!leaseId || !clientId) return res.status(400).json({ error: 'leaseId and clientId are required' });
-  const lease = db.prepare('SELECT * FROM leases WHERE id = ? AND client_id = ?').get(leaseId, clientId);
+  const lease = db.prepare('SELECT leases.* FROM leases JOIN accounts ON accounts.id=leases.account_id WHERE leases.id=? AND leases.client_id=? AND accounts.organization_id IS ?').get(leaseId, clientId, req.hvmcPc.organization_id);
   if (!lease) return res.status(403).json({ error: 'Minecraft-sessie is niet meer actief.', blocked: true });
   const expires = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString();
   db.prepare('UPDATE leases SET heartbeat_at = ?, expires_at = ? WHERE id = ?').run(new Date().toISOString(), expires, leaseId);
@@ -861,7 +890,7 @@ app.post('/v1/launcher/lease/release', (req, res) => {
   const leaseId = String(req.body?.leaseId || '');
   const clientId = String(req.body?.clientId || '').slice(0, 200);
   if (!leaseId || !clientId) return res.status(400).json({ error: 'leaseId and clientId are required' });
-  const info = db.prepare('DELETE FROM leases WHERE id = ? AND client_id = ?').run(leaseId, clientId);
+  const info = db.prepare('DELETE FROM leases WHERE id=? AND client_id=? AND account_id IN (SELECT id FROM accounts WHERE organization_id IS ?)').run(leaseId, clientId, req.hvmcPc.organization_id);
   if (!info.changes) return res.status(404).json({ error: 'Lease niet gevonden.' });
   res.json({ ok: true });
 });
@@ -900,4 +929,4 @@ app.post('/v1/lease/release', async (req, res) => {
   } catch (err) { res.status(err.status || 500).json({ error: err.message || 'internal error' }); }
 });
 
-app.listen(PORT, '127.0.0.1', () => console.log(`HVMC account-pool listening on 127.0.0.1:${PORT}`));
+const listener = app.listen(PORT, '127.0.0.1', () => console.log(`HVMC account-pool listening on 127.0.0.1:${listener.address().port}`));
