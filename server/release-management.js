@@ -27,7 +27,7 @@ export function suggestNextModpackVersion(currentVersion) {
   return major + '.' + (minor + 1);
 }
 
-async function validateGitHubRelease(candidate) {
+async function validateGitHubRelease(candidate, { requireMigrationAgent = false } = {}) {
   if (candidate.channel === 'launcher') {
     if (!isManagedLauncherVersion(candidate.version)) throw new Error(LEGACY_LAUNCHER_ERROR);
     const response = await fetch('https://api.github.com/repos/' + REPO + '/releases/tags/' + encodeURIComponent(candidate.sourceRef), {
@@ -38,8 +38,9 @@ async function validateGitHubRelease(candidate) {
     const release = await response.json();
     if (release.draft || release.prerelease || release.tag_name !== candidate.sourceRef)
       throw new Error('De GitHub-launcherrelease is geen gepubliceerde stabiele release.');
-    const names = new Set((release.assets || []).map(asset => asset.name));
-    const missing = REQUIRED_LAUNCHER_ASSETS.filter(name => !names.has(name));
+    const names = new Set((release.assets || []).filter(asset => !requireMigrationAgent || (asset.state === 'uploaded' && asset.size >= 1000000)).map(asset => asset.name));
+    const required = requireMigrationAgent ? [...REQUIRED_LAUNCHER_ASSETS, 'HVMC.UpdateAgent.exe'] : REQUIRED_LAUNCHER_ASSETS;
+    const missing = required.filter(name => !names.has(name));
     if (missing.length) throw new Error('Launcherrelease mist het vereiste Windows-bestand: ' + missing.join(', '));
     return true;
   }
@@ -213,6 +214,43 @@ export function isLauncherDowngrade(previous, next) {
   const [a,b] = previous.split('.').map(Number);
   const [c,d] = next.split('.').map(Number);
   return c < a || (c === a && d < b);
+}
+
+// Explicit, one-shot fleet upgrade for the VPS administrator. This never runs
+// during server startup and therefore never overrides a later manual rollback.
+export async function rolloutLauncherUpgrade(db, version, { validate = validateGitHubRelease } = {}) {
+  const candidate = validateReleaseInput({ channel: 'launcher', version, sourceRef: 'v' + version });
+  if (!isManagedLauncherVersion(candidate.version) || isLauncherDowngrade('3.101', candidate.version))
+    throw new Error('Gebruik v3.101 of hoger voor de automatische migratie.');
+  const current = () => db.prepare(`SELECT r.id,r.version,r.source_ref AS sourceRef
+    FROM release_channels c LEFT JOIN release_versions r ON r.id=c.current_release_id
+    WHERE c.channel='launcher'`).get();
+  const previous = current();
+  if (!previous) throw new Error('Start eerst de bijgewerkte accountpool zodat de releasetabellen bestaan.');
+  if (isLauncherDowngrade(previous.version, candidate.version))
+    throw new Error('Een automatische uitrol mag geen downgrade uitvoeren.');
+  await validate(candidate, { requireMigrationAgent: true });
+  return db.transaction(() => {
+    const selected = current();
+    if (!selected || isLauncherDowngrade(selected.version, candidate.version))
+      throw new Error('De releaseselectie is gewijzigd; uitrol afgebroken.');
+    if (selected.version === candidate.version && selected.sourceRef === candidate.sourceRef)
+      return { changed: false, version: candidate.version };
+    const stamp = new Date().toISOString();
+    let row = db.prepare("SELECT id,source_ref,status FROM release_versions WHERE channel='launcher' AND version=?").get(candidate.version);
+    if (row && (row.source_ref !== candidate.sourceRef || row.status === 'rejected'))
+      throw new Error('De bestaande release is afgekeurd of heeft een afwijkende GitHub-tag.');
+    if (!row) {
+      const result = db.prepare(`INSERT INTO release_versions(channel,version,source_ref,notes,status,created_by,created_at)
+        VALUES ('launcher',?,?,?,'pending','vps-rollout',?)`).run(candidate.version,candidate.sourceRef,'Centrale upgrade met automatische migratie',stamp);
+      row = { id: Number(result.lastInsertRowid) };
+    }
+    if (selected.id && selected.id !== row.id)
+      db.prepare("UPDATE release_versions SET status='superseded' WHERE id=? AND status='published'").run(selected.id);
+    db.prepare("UPDATE release_versions SET status='published',published_at=? WHERE id=?").run(stamp,row.id);
+    db.prepare("UPDATE release_channels SET current_release_id=?,allow_downgrade=0 WHERE channel='launcher'").run(row.id);
+    return { changed: true, version: candidate.version, id: row.id };
+  }).immediate();
 }
 
 export function registerReleaseManagement(app, db, { requireAdmin }) {
