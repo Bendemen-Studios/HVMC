@@ -150,3 +150,13 @@ previously published version. Older or cached API responses without downgrade
 authorization cannot trigger a downgrade in updated clients. Install the latest
 Windows setup once to replace any old background Update Agent as well as the
 launcher; replacing only HVMC.exe does not update an existing agent.
+
+Windows update recovery: the background agent waits for the running launcher to
+close, rechecks the approved release and performs an atomic executable
+replacement. When the update was pending while the launcher was open, it
+reopens the launcher automatically after successful installation; silent
+background updates on an already-closed launcher remain silent. The portable
+bootstrap reads the native executable's file version, rather than trying to read
+.NET assembly metadata from the single-file apphost. The setup stops both the
+old updater and launcher before installing; it no longer schedules a stale
+launcher replacement at Windows reboot.
