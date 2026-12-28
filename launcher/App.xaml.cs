@@ -1,6 +1,8 @@
 using System.IO;
 using Microsoft.Win32;
 using System.Diagnostics;
+using System.Net.Http;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using WpfMessageBox = System.Windows.MessageBox;
@@ -24,6 +26,14 @@ public partial class App : System.Windows.Application
     private const string AgentResource = "HVMC.BundledUpdateAgent.exe";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string AgentRunValue = "HVMC Update Agent";
+    internal static bool UpdateAgentAvailable { get; private set; }
+    private FileStream? _instanceLock;
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _instanceLock?.Dispose();
+        base.OnExit(e);
+    }
 
     private async void Application_Startup(object sender, StartupEventArgs e)
     {
@@ -67,6 +77,10 @@ public partial class App : System.Windows.Application
                     catch (IOException) when (File.Exists(InstalledExe)) { }
                 }
 
+                // A legacy updater may have already downloaded this exact new
+                // release outside App. Do not send it straight back to an old
+                // canonical EXE and force another full download.
+                await PromoteApprovedPortableAsync(currentPath);
                 CreateShortcuts();
 
                 Process.Start(new ProcessStartInfo
@@ -76,6 +90,18 @@ public partial class App : System.Windows.Application
                     UseShellExecute = true
                 });
 
+                Shutdown();
+                return;
+            }
+
+            // Only one canonical launcher may download/update at a time.
+            try
+            {
+                _instanceLock = new FileStream(Path.Combine(Root, "launcher.instance.lock"),
+                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (IOException)
+            {
                 Shutdown();
                 return;
             }
@@ -107,6 +133,84 @@ public partial class App : System.Windows.Application
         }
     }
 
+    private static async Task PromoteApprovedPortableAsync(string source)
+    {
+        if (!Version.TryParse(AppVersion, out var candidate) ||
+            !TryAgentVersion(InstalledExe, out var installed) ||
+            CompareRelease(candidate, installed) <= 0) return;
+
+        string? staged = null;
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            using var response = await http.GetAsync(
+                "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current?check=" + Guid.NewGuid().ToString("N"));
+            if (!response.IsSuccessStatusCode) return;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            if (!Version.TryParse(doc.RootElement.GetProperty("version").GetString(), out var approved) ||
+                CompareRelease(approved, candidate) != 0 ||
+                doc.RootElement.GetProperty("sourceRef").GetString() != $"v{candidate.Major}.{candidate.Minor}") return;
+
+            // Copy to a separate, verified local candidate. If the installed
+            // EXE is in use, the agent can reuse it once the process exits.
+            var updateRoot = Path.Combine(Root, "UpdateAgent");
+            Directory.CreateDirectory(updateRoot);
+            staged = Path.Combine(updateRoot, $"HVMC-portable-{candidate.Major}.{candidate.Minor}-{Guid.NewGuid():N}.exe");
+            File.Copy(source, staged);
+            if (!TryAgentVersion(staged, out var copied) || CompareRelease(copied, candidate) != 0)
+                throw new IOException("Gedownloade launcher heeft een afwijkende versie.");
+            var candidatePath = Path.Combine(updateRoot, $"HVMC-{candidate.Major}.{candidate.Minor}.portable.exe");
+            File.Move(staged, candidatePath, overwrite: true);
+            // Do not race a live update agent. If no one owns the updater
+            // mutex, the downloaded approved EXE can be installed immediately.
+            using var mutex = new Mutex(false, @"Local\Bendemen.HVMC.UpdateAgent");
+            var owned = false;
+            try
+            {
+                try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; }
+                if (owned && !CanonicalLauncherRunning() &&
+                    TryAgentVersion(InstalledExe, out var fresh) && CompareRelease(candidate, fresh) > 0)
+                {
+                    var swap = Path.Combine(InstallDir, $"HVMC-portable-{Guid.NewGuid():N}.new");
+                    try
+                    {
+                        File.Copy(candidatePath, swap);
+                        File.Replace(swap, InstalledExe, null);
+                        File.Delete(candidatePath);
+                    }
+                    finally { try { File.Delete(swap); } catch { } }
+                }
+            }
+            finally { if (owned) mutex.ReleaseMutex(); }
+        }
+        catch (Exception ex) { LogAgentMigration(ex); }
+        finally
+        {
+            if (staged is not null) { try { File.Delete(staged); } catch { } }
+            // Even if replacement was blocked by the old process, install
+            // the bundled agent so it can consume the verified local copy.
+            if (staged is not null) EnsureBundledUpdateAgent();
+        }
+    }
+
+    private static bool CanonicalLauncherRunning()
+    {
+        foreach (var process in Process.GetProcessesByName("HVMC"))
+        {
+            using (process)
+            {
+                if (process.Id == Environment.ProcessId) continue;
+                try
+                {
+                    if (string.Equals(process.MainModule?.FileName, InstalledExe, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+                catch { return true; }
+            }
+        }
+        return false;
+    }
+
     private static bool TryAgentVersion(string file, out Version version)
     {
         version = new Version(0, 0);
@@ -115,8 +219,9 @@ public partial class App : System.Windows.Application
             if (!File.Exists(file) || new FileInfo(file).Length < 1_000_000) return false;
             using var stream = File.OpenRead(file);
             if (stream.ReadByte() != 0x4D || stream.ReadByte() != 0x5A) return false;
-            if (!Version.TryParse(FileVersionInfo.GetVersionInfo(file).FileVersion, out var parsed)) return false;
-            version = parsed;
+            var info = FileVersionInfo.GetVersionInfo(file);
+            if (info.FileMajorPart <= 0 || info.FileMinorPart < 0) return false;
+            version = new Version(info.FileMajorPart, info.FileMinorPart);
             return true;
         }
         catch { return false; }
@@ -140,7 +245,16 @@ public partial class App : System.Windows.Application
     private static bool VerifyBundledAgent()
     {
         var temp = Path.Combine(Path.GetTempPath(), $"HVMC-agent-probe-{Guid.NewGuid():N}.exe");
-        try { return Version.TryParse(AppVersion, out var expected) && ExtractBundledAgent(temp, expected); }
+        try
+        {
+            return Version.TryParse(AppVersion, out var expected) &&
+                TryAgentVersion(Environment.ProcessPath!, out var native) &&
+                CompareRelease(native, expected) == 0 &&
+                CompareRelease(new Version(3, 100), new Version(3, 99)) > 0 &&
+                CompareRelease(new Version(3, 100), new Version(3, 100, 0, 0)) == 0 &&
+                CompareRelease(new Version(3, 78), new Version(3, 100)) < 0 &&
+                ExtractBundledAgent(temp, expected);
+        }
         catch { return false; }
         finally { try { File.Delete(temp); } catch { } }
     }
@@ -207,14 +321,15 @@ public partial class App : System.Windows.Application
         {
             // The updater owns a per-user mutex; starting an extra instance is
             // harmless if another is already active. No elevation is required.
-            Process.Start(new ProcessStartInfo
+            using var started = Process.Start(new ProcessStartInfo
             {
                 FileName = InstalledAgent,
                 WorkingDirectory = InstallDir,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 ArgumentList = { "--target", InstalledExe }
-            })?.Dispose();
+            });
+            UpdateAgentAvailable = started is not null;
         }
         catch (Exception ex) { LogAgentMigration(ex); }
     }

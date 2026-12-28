@@ -781,8 +781,7 @@ public partial class MainWindow : Window
         // Once the per-user background agent is installed, it owns launcher
         // updates and downgrades. Avoid racing it with the legacy in-process
         // replacement flow; older installations still bootstrap themselves.
-        var updateAgent = Path.Combine(Path.GetDirectoryName(currentExe)!, "HVMC.UpdateAgent.exe");
-        if (File.Exists(updateAgent))
+        if (App.UpdateAgentAvailable)
         {
             WriteLauncherLog("Achtergrond Update Agent is geïnstalleerd; launcherupdates worden buiten het launcherproces afgehandeld.");
             return false;
@@ -885,126 +884,135 @@ public partial class MainWindow : Window
         const string assetName = "HVMC.exe";
         var assetUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/{assetName}";
 
-        SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
-        SetStatus($"HVMC {tag} wordt automatisch bijgewerkt...");
-
-        var temp = Path.Combine(_root, $"HVMCLauncher-update-{Guid.NewGuid():N}.exe");
+        var cache = Path.Combine(_root, "UpdateAgent");
+        Directory.CreateDirectory(cache);
+        var temp = Path.Combine(cache, $"HVMC-{remoteVersion.Major}.{remoteVersion.Minor}.fallback.exe");
+        var marker = temp + ".verified";
+        var retry = temp + ".retry";
+        var alreadyVerified = File.Exists(temp) && File.Exists(marker) &&
+            File.ReadAllText(marker).Trim() == tag && HasReleaseFileVersion(temp, remoteVersion);
+        if (File.Exists(retry) &&
+            DateTime.UtcNow - File.GetLastWriteTimeUtc(retry) < TimeSpan.FromMinutes(30))
+        {
+            WriteLauncherLog($"Download {tag} tijdelijk uitgesteld na mislukte poging.");
+            return false;
+        }
         try
         {
-            // Large self-contained Windows builds can exceed 190 MB. Use an
-            // explicit download deadline and report progress so a slow network
-            // never looks like a frozen launcher.
-            using (var downloadCts = new CancellationTokenSource(TimeSpan.FromMinutes(10)))
-            using (var dl = await _http.GetAsync(assetUrl, HttpCompletionOption.ResponseHeadersRead, downloadCts.Token))
+            if (!alreadyVerified)
             {
-                // The release workflow can bump version.txt before GitHub has
-                // finished publishing the matching release. Treat that short
-                // window as "update not ready yet" instead of showing an error.
-                if (dl.StatusCode == System.Net.HttpStatusCode.NotFound)
+                SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
+                SetStatus($"HVMC {tag} wordt automatisch bijgewerkt...");
+                File.WriteAllText(retry, tag);
+                File.Delete(marker);
+                // Large self-contained Windows builds can exceed 190 MB. Use an
+                // explicit download deadline and report progress so a slow network
+                // never looks like a frozen launcher.
+                using (var downloadCts = new CancellationTokenSource(TimeSpan.FromMinutes(10)))
+                using (var dl = await _http.GetAsync(assetUrl, HttpCompletionOption.ResponseHeadersRead, downloadCts.Token))
                 {
-                    WriteLauncherLog($"HVMC {tag} staat nog niet als releasebestand klaar. Update wordt bij de volgende start opnieuw gecontroleerd.");
-                    return false;
-                }
-
-                if (!dl.IsSuccessStatusCode)
-                {
-                    WriteLauncherLog($"HVMC release-download gaf HTTP {(int)dl.StatusCode} {dl.ReasonPhrase}.");
-                    return false;
-                }
-
-                var totalBytes = dl.Content.Headers.ContentLength;
-                long downloadedBytes = 0;
-                var buffer = new byte[1024 * 128];
-                var lastReportedMb = -1L;
-                await using var source = await dl.Content.ReadAsStreamAsync(downloadCts.Token);
-                await using var target = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true);
-                while (true)
-                {
-                    var count = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), downloadCts.Token);
-                    if (count == 0) break;
-                    await target.WriteAsync(buffer.AsMemory(0, count), downloadCts.Token);
-                    downloadedBytes += count;
-
-                    var downloadedMb = downloadedBytes / (1024 * 1024);
-                    if (downloadedMb != lastReportedMb)
+                    // The release workflow can bump version.txt before GitHub has
+                    // finished publishing the matching release. Treat that short
+                    // window as "update not ready yet" instead of showing an error.
+                    if (dl.StatusCode == System.Net.HttpStatusCode.NotFound)
                     {
-                        lastReportedMb = downloadedMb;
-                        var downloadedText = downloadedMb.ToString("N0");
-                        var totalText = totalBytes.HasValue
-                            ? (totalBytes.Value / (1024d * 1024d)).ToString("N0")
-                            : "?";
-                        SetStatus($"HVMC {tag} downloaden... {downloadedText} / {totalText} MB");
-                        if (downloadedMb % 10 == 0)
-                            WriteLauncherLog($"HVMC {tag} downloadvoortgang: {downloadedText} / {totalText} MB.");
+                        WriteLauncherLog($"HVMC {tag} staat nog niet als releasebestand klaar. Update wordt bij de volgende start opnieuw gecontroleerd.");
+                        return false;
+                    }
+
+                    if (!dl.IsSuccessStatusCode)
+                    {
+                        WriteLauncherLog($"HVMC release-download gaf HTTP {(int)dl.StatusCode} {dl.ReasonPhrase}.");
+                        return false;
+                    }
+
+                    var totalBytes = dl.Content.Headers.ContentLength;
+                    long downloadedBytes = 0;
+                    var buffer = new byte[1024 * 128];
+                    var lastReportedMb = -1L;
+                    await using var source = await dl.Content.ReadAsStreamAsync(downloadCts.Token);
+                    await using var target = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None, buffer.Length, useAsync: true);
+                    while (true)
+                    {
+                        var count = await source.ReadAsync(buffer.AsMemory(0, buffer.Length), downloadCts.Token);
+                        if (count == 0) break;
+                        await target.WriteAsync(buffer.AsMemory(0, count), downloadCts.Token);
+                        downloadedBytes += count;
+
+                        var downloadedMb = downloadedBytes / (1024 * 1024);
+                        if (downloadedMb != lastReportedMb)
+                        {
+                            lastReportedMb = downloadedMb;
+                            var downloadedText = downloadedMb.ToString("N0");
+                            var totalText = totalBytes.HasValue
+                                ? (totalBytes.Value / (1024d * 1024d)).ToString("N0")
+                                : "?";
+                            SetStatus($"HVMC {tag} downloaden... {downloadedText} / {totalText} MB");
+                            if (downloadedMb % 10 == 0)
+                                WriteLauncherLog($"HVMC {tag} downloadvoortgang: {downloadedText} / {totalText} MB.");
+                        }
+                    }
+                    await target.FlushAsync(downloadCts.Token);
+                    if (totalBytes.HasValue && downloadedBytes != totalBytes.Value)
+                        throw new InvalidOperationException($"Download onvolledig: {downloadedBytes} van {totalBytes.Value} bytes ontvangen.");
+                }
+
+                var downloaded = new FileInfo(temp);
+                if (downloaded.Length < 1_000_000)
+                    throw new InvalidOperationException("De gedownloade HVMC-launcher lijkt ongeldig of te klein.");
+
+                // Older published releases contain HVMC.exe but no checksum manifest.
+                // Verify a checksum when one is published; otherwise validate the PE
+                // executable header and minimum size before scheduling replacement.
+                var checksumUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC-SHA256SUMS.txt";
+                using (var checksumResponse = await _http.GetAsync(checksumUrl))
+                {
+                    if (checksumResponse.IsSuccessStatusCode)
+                    {
+                        var checksumText = await checksumResponse.Content.ReadAsStringAsync();
+                        var checksumLine = checksumText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                            .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                            .FirstOrDefault(parts => parts.Length >= 2 &&
+                                string.Equals(parts[^1].TrimStart('*'), assetName, StringComparison.Ordinal));
+                        if (checksumLine is null || checksumLine[0].Length != 64 || !checksumLine[0].All(Uri.IsHexDigit))
+                            throw new InvalidOperationException("SHA-256-checksum ontbreekt of is ongeldig voor de Windows-launcher.");
+                        await using var checksumStream = File.OpenRead(temp);
+                        var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
+                        if (!actualHash.Equals(checksumLine[0], StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("SHA-256-controle van de Windows-launcher is mislukt.");
+                    }
+                    else if (checksumResponse.StatusCode != System.Net.HttpStatusCode.NotFound)
+                    {
+                        throw new InvalidOperationException($"SHA-256-manifest kon niet worden gecontroleerd (HTTP {(int)checksumResponse.StatusCode}).");
+                    }
+                    else
+                    {
+                        WriteLauncherLog($"Release {tag} heeft nog geen SHA-256-manifest; PE-header en bestandsgrootte worden gebruikt.");
                     }
                 }
-                await target.FlushAsync(downloadCts.Token);
-                if (totalBytes.HasValue && downloadedBytes != totalBytes.Value)
-                    throw new InvalidOperationException($"Download onvolledig: {downloadedBytes} van {totalBytes.Value} bytes ontvangen.");
-            }
 
-            var downloaded = new FileInfo(temp);
-            if (downloaded.Length < 1_000_000)
-                throw new InvalidOperationException("De gedownloade HVMC-launcher lijkt ongeldig of te klein.");
-
-            // Older published releases contain HVMC.exe but no checksum manifest.
-            // Verify a checksum when one is published; otherwise validate the PE
-            // executable header and minimum size before scheduling replacement.
-            var checksumUrl = $"https://github.com/Bendemen-Studios/HVMC/releases/download/{tag}/HVMC-SHA256SUMS.txt";
-            using (var checksumResponse = await _http.GetAsync(checksumUrl))
-            {
-                if (checksumResponse.IsSuccessStatusCode)
+                await using (var executable = File.OpenRead(temp))
                 {
-                    var checksumText = await checksumResponse.Content.ReadAsStringAsync();
-                    var checksumLine = checksumText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                        .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                        .FirstOrDefault(parts => parts.Length >= 2 &&
-                            string.Equals(parts[^1].TrimStart('*'), assetName, StringComparison.Ordinal));
-                    if (checksumLine is null || checksumLine[0].Length != 64 || !checksumLine[0].All(Uri.IsHexDigit))
-                        throw new InvalidOperationException("SHA-256-checksum ontbreekt of is ongeldig voor de Windows-launcher.");
-                    await using var checksumStream = File.OpenRead(temp);
-                    var actualHash = Convert.ToHexString(await SHA256.HashDataAsync(checksumStream));
-                    if (!actualHash.Equals(checksumLine[0], StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("SHA-256-controle van de Windows-launcher is mislukt.");
+                    var header = new byte[2];
+                    if (await executable.ReadAsync(header) != 2 || header[0] != 0x4D || header[1] != 0x5A)
+                        throw new InvalidOperationException("De gedownloade Windows-launcher heeft geen geldige EXE-header.");
                 }
-                else if (checksumResponse.StatusCode != System.Net.HttpStatusCode.NotFound)
-                {
-                    throw new InvalidOperationException($"SHA-256-manifest kon niet worden gecontroleerd (HTTP {(int)checksumResponse.StatusCode}).");
-                }
-                else
-                {
-                    WriteLauncherLog($"Release {tag} heeft nog geen SHA-256-manifest; PE-header en bestandsgrootte worden gebruikt.");
-                }
-            }
 
-            await using (var executable = File.OpenRead(temp))
-            {
-                var header = new byte[2];
-                if (await executable.ReadAsync(header) != 2 || header[0] != 0x4D || header[1] != 0x5A)
-                    throw new InvalidOperationException("De gedownloade Windows-launcher heeft geen geldige EXE-header.");
+                // Never install an asset whose embedded version differs from the
+                // centrally pinned release. This prevents downgrade/upgrade loops
+                // when a GitHub tag accidentally points at a stale executable.
+                // The Windows launcher is published as a .NET single-file executable.
+                // AssemblyName.GetAssemblyName cannot read managed metadata from the
+                // native single-file host and throws "PE image does not have metadata".
+                // Read the embedded Windows version resource instead; it is populated
+                // from FileVersion in the launcher project and works for single-file EXEs.
+                if (!HasReleaseFileVersion(temp, remoteVersion))
+                    throw new InvalidOperationException($"Release {tag} heeft een afwijkende bestandsversie. De bestaande launcher blijft behouden.");
+                File.WriteAllText(marker, tag);
+                File.Delete(retry);
             }
-
-            // Never install an asset whose embedded version differs from the
-            // centrally pinned release. This prevents downgrade/upgrade loops
-            // when a GitHub tag accidentally points at a stale executable.
-            // The Windows launcher is published as a .NET single-file executable.
-            // AssemblyName.GetAssemblyName cannot read managed metadata from the
-            // native single-file host and throws "PE image does not have metadata".
-            // Read the embedded Windows version resource instead; it is populated
-            // from FileVersion in the launcher project and works for single-file EXEs.
-            var downloadedFileVersionText = FileVersionInfo.GetVersionInfo(temp).FileVersion;
-            var downloadedFileVersion = Version.TryParse(downloadedFileVersionText, out var parsedFileVersion)
-                ? parsedFileVersion
-                : null;
-            if (downloadedFileVersion is null ||
-                downloadedFileVersion.Major != remoteVersion.Major ||
-                downloadedFileVersion.Minor != remoteVersion.Minor)
-            {
-                throw new InvalidOperationException(
-                    $"Release {tag} bevat launcher-versie {downloadedFileVersion?.ToString(3) ?? downloadedFileVersionText ?? "onbekend"}. " +
-                    $"De geselecteerde versie is {remoteVersion.Major}.{remoteVersion.Minor}. " +
-                    "De bestaande launcher blijft behouden om een update-/downgradeloop te voorkomen.");
-            }
+            else
+                WriteLauncherLog($"Eerder gecontroleerde download {tag} hergebruikt.");
 
             using (var confirmation = await _http.GetAsync("https://accounts.hvmc.nl/v1/launcher/releases/launcher/current?check=" + Guid.NewGuid().ToString("N")))
             {
@@ -1020,8 +1028,7 @@ public partial class MainWindow : Window
             SetStatus($"HVMC {tag} is gedownload. Launcher wordt stil bijgewerkt...");
             if (_playInProgress)
             {
-                try { File.Delete(temp); } catch { }
-                WriteLauncherLog("Launcher-update overgeslagen omdat Minecraft al wordt gestart.");
+                WriteLauncherLog("Launcher-update overgeslagen omdat Minecraft al wordt gestart; download bewaard.");
                 return false;
             }
 
@@ -1037,10 +1044,25 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            if (!File.Exists(marker)) { try { File.Delete(temp); } catch { } }
+            _launcherUpdateScheduled = false;
+            ExitButton.IsEnabled = true;
             WriteLauncherLog($"Launcher-update van {tag} mislukt: {ex.Message}");
-            throw new InvalidOperationException($"De nieuwe HVMC-launcher kon niet worden gedownload: {ex.Message}", ex);
+            return false;
         }
+    }
+
+    private static bool HasReleaseFileVersion(string path, Version expected)
+    {
+        try
+        {
+            if (new FileInfo(path).Length < 1_000_000) return false;
+            using var stream = File.OpenRead(path);
+            if (stream.ReadByte() != 0x4D || stream.ReadByte() != 0x5A) return false;
+            var info = FileVersionInfo.GetVersionInfo(path);
+            return info.FileMajorPart == expected.Major && info.FileMinorPart == expected.Minor;
+        }
+        catch { return false; }
     }
 
     private static void ScheduleSilentLauncherReplacement(string downloadedExe, string currentExe)
@@ -1068,8 +1090,8 @@ public partial class MainWindow : Window
             "  while ((Get-Date) -lt $deadline -and -not $replaced) {",
             "    try {",
             "      if (Test-Path -LiteralPath $BackupPath) { Remove-Item -LiteralPath $BackupPath -Force -ErrorAction Stop }",
-            "      if (Test-Path -LiteralPath $TargetPath) { Move-Item -LiteralPath $TargetPath -Destination $BackupPath -Force -ErrorAction Stop }",
-            "      Move-Item -LiteralPath $SourcePath -Destination $TargetPath -Force -ErrorAction Stop",
+            "      Copy-Item -LiteralPath $SourcePath -Destination ($TargetPath + '.new') -Force",
+            "      [IO.File]::Replace(($TargetPath + '.new'), $TargetPath, $BackupPath)",
             "      if (-not (Test-Path -LiteralPath $TargetPath)) { throw 'Nieuwe HVMC.exe is na vervangen niet gevonden.' }",
             "      $replaced = $true",
             "    } catch {",
@@ -1082,9 +1104,12 @@ public partial class MainWindow : Window
             "  Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory",
             "} catch {",
             "  try { if (-not (Test-Path -LiteralPath $TargetPath) -and (Test-Path -LiteralPath $BackupPath)) { Move-Item -LiteralPath $BackupPath -Destination $TargetPath -Force -ErrorAction SilentlyContinue } } catch {}",
+            "  try { Add-Content -LiteralPath $LogPath -Value (('Update replacement failed: ') + $_.Exception.Message) } catch {}",
+            "  try { if (-not $replaced) { Set-Content -LiteralPath ($SourcePath + '.retry') -Value 'replacement failed' } } catch {}",
             "  try { if (Test-Path -LiteralPath $TargetPath) { Start-Process -FilePath $TargetPath -WorkingDirectory $WorkingDirectory } } catch {}",
             "} finally {",
-            "  try { if (Test-Path -LiteralPath $SourcePath) { Remove-Item -LiteralPath $SourcePath -Force -ErrorAction SilentlyContinue } } catch {}",
+            "  if ($replaced) { try { Remove-Item -LiteralPath $SourcePath, ($SourcePath + '.verified') -Force -ErrorAction SilentlyContinue } catch {} }",
+            "  try { Remove-Item -LiteralPath ($TargetPath + '.new') -Force -ErrorAction SilentlyContinue } catch {}",
             "  Start-Sleep -Milliseconds 300",
             "  try { Remove-Item -LiteralPath $ScriptPath -Force -ErrorAction SilentlyContinue } catch {}",
             "}"
@@ -1096,6 +1121,7 @@ public partial class MainWindow : Window
             "$TargetPath = " + Ps(currentExe) + Environment.NewLine +
             "$BackupPath = " + Ps(backupPath) + Environment.NewLine +
             "$ScriptPath = " + Ps(scriptPath) + Environment.NewLine +
+            "$LogPath = " + Ps(Path.Combine(Path.GetDirectoryName(root) ?? root, "launcher.log")) + Environment.NewLine +
             "$WorkingDirectory = " + Ps(Path.GetDirectoryName(currentExe) ?? AppContext.BaseDirectory) + Environment.NewLine + script,
             new UTF8Encoding(false));
 

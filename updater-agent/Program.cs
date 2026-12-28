@@ -78,15 +78,22 @@ internal static class Program
             return;
         }
 
-        var localText = FileVersionInfo.GetVersionInfo(Target).FileVersion;
-        if (!Version.TryParse(localText, out var local))
-            local = new Version(0, 0);
+        var local = ReadExecutableVersion(Target);
+        var localText = File.GetLastWriteTimeUtc(Target);
+        if (local is null)
+        {
+            Log("Geïnstalleerde launcher heeft geen leesbare bestandsversie; handmatige reparatie vereist.");
+            return;
+        }
 
         var versionComparison = CompareReleaseVersion(remote, local);
         if (versionComparison == 0)
         {
             RestartAfterTag = null;
-            Log($"Launcher is actueel ({local}).");
+            Log($"Launcher is actueel ({local}); geen download.");
+            TryDelete(Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe"));
+            TryDelete(Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe.version"));
+            TryDelete(Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.portable.exe"));
             return;
         }
         if (versionComparison < 0 && !allowDowngrade)
@@ -113,27 +120,49 @@ internal static class Program
         }
         else
         {
-            TryDelete(staged);
-            var url = $"{ReleaseBase}{tag}/HVMC.exe";
-            Log($"Versie {local} -> {remote}: downloaden op de achtergrond.");
-            using var download = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-            if (download.StatusCode == HttpStatusCode.NotFound)
+            var portable = Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.portable.exe");
+            if (IsValidExecutable(portable, remote))
             {
-                Log($"Releasebestand voor {tag} is nog niet beschikbaar.");
-                return;
+                File.Copy(portable, staged, true);
+                await File.WriteAllTextAsync(marker, remote.ToString(2));
+                TryDelete(portable);
+                Log($"Reeds gedownloade portable {remote} hergebruikt.");
             }
-            download.EnsureSuccessStatusCode();
-            await using (var input = await download.Content.ReadAsStreamAsync())
-            await using (var output = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
-                await input.CopyToAsync(output);
-
-            if (!IsValidExecutable(staged, remote))
+            else
             {
+                var retryMarker = staged + ".retry";
+                if (File.Exists(retryMarker) && DateTime.UtcNow - File.GetLastWriteTimeUtc(retryMarker) < TimeSpan.FromMinutes(30))
+                {
+                    Log($"Download van {tag} tijdelijk uitgesteld na een mislukte poging.");
+                    return;
+                }
+                // Persist across restarts: a broken release or interrupted download
+                // must not repeatedly download hundreds of MB on every startup.
+                await File.WriteAllTextAsync(retryMarker, tag);
                 TryDelete(staged);
-                throw new InvalidDataException($"Gedownloade launcher is ongeldig of heeft niet versie {remote}.");
+                TryDelete(marker);
+                var url = $"{ReleaseBase}{tag}/HVMC.exe";
+                Log($"Versie {local} -> {remote}: downloaden op de achtergrond.");
+                using var download = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+                if (download.StatusCode == HttpStatusCode.NotFound)
+                {
+                    Log($"Releasebestand voor {tag} is nog niet beschikbaar.");
+                    return;
+                }
+                download.EnsureSuccessStatusCode();
+                await using (var input = await download.Content.ReadAsStreamAsync())
+                await using (var output = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
+                    await input.CopyToAsync(output);
+
+                if (!IsValidExecutable(staged, remote))
+                {
+                    TryDelete(staged);
+                    throw new InvalidDataException($"Gedownloade launcher is ongeldig of heeft niet versie {remote}.");
+                }
+                await File.WriteAllTextAsync(marker, remote.ToString(2));
+                TryDelete(retryMarker);
+                Log($"Versie {remote} volledig gedownload en gecontroleerd.");
             }
-            await File.WriteAllTextAsync(marker, remote.ToString(2));
-            Log($"Versie {remote} volledig gedownload en gecontroleerd.");
         }
 
         if (IsTargetRunning())
@@ -162,7 +191,7 @@ internal static class Program
             return;
         }
         // The installed file may have been replaced by another installer while downloading.
-        if (FileVersionInfo.GetVersionInfo(Target).FileVersion != localText || IsTargetRunning()) return;
+        if (ReadExecutableVersion(Target) != local || File.GetLastWriteTimeUtc(Target) != localText || IsTargetRunning()) return;
         var restart = RestartAfterTag == tag;
         ApplyUpdate(staged, remote);
         RestartAfterTag = null;
@@ -193,6 +222,17 @@ internal static class Program
         return major != 0 ? major : left.Minor.CompareTo(right.Minor);
     }
 
+    private static Version? ReadExecutableVersion(string path)
+    {
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(path);
+            return info.FileMajorPart > 0 && info.FileMinorPart >= 0
+                ? new Version(info.FileMajorPart, info.FileMinorPart) : null;
+        }
+        catch { return null; }
+    }
+
     private static bool IsValidExecutable(string path, Version expected)
     {
         try
@@ -201,9 +241,8 @@ internal static class Program
             if (!info.Exists || info.Length < 1_000_000) return false;
             using var stream = File.OpenRead(path);
             if (stream.ReadByte() != 0x4D || stream.ReadByte() != 0x5A) return false;
-            var version = FileVersionInfo.GetVersionInfo(path).FileVersion;
-            return Version.TryParse(version, out var parsed) &&
-                parsed.Major == expected.Major && parsed.Minor == expected.Minor;
+            var version = ReadExecutableVersion(path);
+            return version is not null && CompareReleaseVersion(version, expected) == 0;
         }
         catch { return false; }
     }
