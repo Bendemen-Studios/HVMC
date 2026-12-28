@@ -76,6 +76,12 @@ public sealed class LauncherUpdateService
 
         if (!Version.TryParse(approved.Version, out var remote))
             return false;
+        if (CompareReleaseVersion(remote, new Version(3, 81)) < 0)
+        {
+            _log.Info("Legacy launcher geweigerd: centrale updatecontrole vereist v3.81 of hoger.");
+            return false;
+        }
+
         // The account-server current release is the administrator-selected version.
         // Follow that selection in either direction; equal versions need no update.
         var comparison = CompareReleaseVersion(remote, current);
