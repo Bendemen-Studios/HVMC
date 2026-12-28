@@ -9,6 +9,15 @@ const CONTENT_FOLDER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const REQUIRED_LAUNCHER_ASSETS = ['HVMC.exe'];
 const OPTIONAL_LAUNCHER_ASSETS = ['HVMC-Setup.exe', 'HVMC-SHA256SUMS.txt'];
 
+// Releases before 3.81 use GitHub main/version.txt instead of the approved
+// channel. They must remain visible solely as history, never auto-deployable.
+export const MIN_MANAGED_LAUNCHER_VERSION = '3.81';
+export function isManagedLauncherVersion(version) {
+  return /^\d{1,3}\.\d{1,3}$/.test(version || '') &&
+    !isLauncherDowngrade(MIN_MANAGED_LAUNCHER_VERSION, version);
+}
+const LEGACY_LAUNCHER_ERROR = 'Launcher v3.80 en ouder gebruiken de oude updater en veroorzaken update-lussen. Kies v3.81 of hoger.';
+
 export function suggestNextModpackVersion(currentVersion) {
   const match = String(currentVersion || '').trim().match(/^(\d{1,3})\.(\d{1,3})$/);
   if (!match) return '1.0';
@@ -20,6 +29,7 @@ export function suggestNextModpackVersion(currentVersion) {
 
 async function validateGitHubRelease(candidate) {
   if (candidate.channel === 'launcher') {
+    if (!isManagedLauncherVersion(candidate.version)) throw new Error(LEGACY_LAUNCHER_ERROR);
     const response = await fetch('https://api.github.com/repos/' + REPO + '/releases/tags/' + encodeURIComponent(candidate.sourceRef), {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HVMC-Release-Manager' },
       signal: AbortSignal.timeout(12000)
@@ -247,6 +257,11 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     res.set('Cache-Control', 'no-store, no-cache, max-age=0, must-revalidate');
     res.set('Pragma', 'no-cache');
     if (!release) return res.status(404).json({ error: 'Er is nog geen goedgekeurde versie gepubliceerd.' });
+    if (channel === 'launcher' && !isManagedLauncherVersion(release.version)) {
+      // Preserve the administrator's selection and history, but do not instruct
+      // any managed client or background agent to install an incompatible binary.
+      return res.status(409).json({ error: LEGACY_LAUNCHER_ERROR, selectedVersion: release.version, minimumManagedVersion: MIN_MANAGED_LAUNCHER_VERSION });
+    }
     if (channel === 'modpack' && (!release.minecraftVersion || !release.fabricProfile)) {
       try {
         const metadata = await getModpackMetadata(release.sourceRef,release.contentFolder);
@@ -269,7 +284,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
         created_at AS createdAt,published_at AS publishedAt
       FROM release_versions ORDER BY created_at DESC,id DESC LIMIT 1000
     `).all();
-    res.json({ current, releases });
+    res.json({ current, releases: releases.map(item=>({...item,autoUpdateSupported:item.channel!=='launcher'||isManagedLauncherVersion(item.version)})) });
   });
 
   app.get('/v1/admin/releases/github', async (req, res) => {
@@ -284,7 +299,7 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
         for (const item of items) item.suggestedVersion = suggestedVersion;
       }
       res.set('Cache-Control', 'no-store');
-      res.json({ items });
+      res.json({ items: items.map(item=>({...item,autoUpdateSupported:item.channel!=='launcher'||isManagedLauncherVersion(item.version)})) });
     } catch (error) {
       res.status(502).json({ error: error.message || 'GitHub-versies ophalen mislukt.' });
     }
