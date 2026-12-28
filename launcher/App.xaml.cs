@@ -45,40 +45,16 @@ public partial class App : System.Windows.Application
             {
                 Directory.CreateDirectory(InstallDir);
 
-                // A user may still start an older downloaded installer/portable
-                // copy instead of the installed Start-menu shortcut. Never let
-                // that stale copy overwrite a newer launcher in LocalAppData:
-                // doing so causes the launcher to appear to downgrade on every
-                // subsequent start after a successful self-update.
-                var shouldCopyBootstrap = !File.Exists(InstalledExe);
-                if (!shouldCopyBootstrap)
+                // A downloaded portable EXE is an installer only on first run.
+                // Never overwrite an existing canonical installation, even with
+                // a newer portable version: the account pool may have explicitly
+                // selected a downgrade. Only Setup/the update agent replaces it.
+                if (!File.Exists(InstalledExe))
                 {
-                    try
-                    {
-                        // Single-file .NET launchers contain native apphosts:
-                        // AssemblyName.GetAssemblyName cannot inspect them.
-                        // Use the actual embedded Windows executable version,
-                        // exactly like the background update agent.
-                        var sourceText = FileVersionInfo.GetVersionInfo(currentPath).FileVersion;
-                        var installedText = FileVersionInfo.GetVersionInfo(InstalledExe).FileVersion;
-                        shouldCopyBootstrap = Version.TryParse(sourceText, out var sourceVersion) &&
-                            Version.TryParse(installedText, out var installedVersion) &&
-                            (sourceVersion.Major > installedVersion.Major ||
-                             (sourceVersion.Major == installedVersion.Major &&
-                              sourceVersion.Minor > installedVersion.Minor));
-                    }
-                    catch
-                    {
-                        // If either executable cannot be inspected, preserve
-                        // the existing installed copy rather than risk downgrade.
-                        shouldCopyBootstrap = false;
-                    }
+                    try { File.Copy(currentPath, InstalledExe, overwrite: false); }
+                    catch (IOException) when (File.Exists(InstalledExe)) { }
                 }
 
-                if (shouldCopyBootstrap)
-                    File.Copy(currentPath, InstalledExe, true);
-
-                RegisterWindowsApp();
                 CreateShortcuts();
 
                 Process.Start(new ProcessStartInfo
@@ -337,11 +313,11 @@ public partial class App : System.Windows.Application
 
         var script =
             "$shell=New-Object -ComObject WScript.Shell;" +
-            $"$shortcut=$shell.CreateShortcut('{link}');" +
-            $"$shortcut.TargetPath='{target}';" +
-            $"$shortcut.WorkingDirectory='{workingDir}';" +
-            $"$shortcut.Description='{description}';" +
-            $"$shortcut.IconLocation='{target},0';" +
+            $"$shortcut=$shell.CreateShortcut({link});" +
+            $"$shortcut.TargetPath={target};" +
+            $"$shortcut.WorkingDirectory={workingDir};" +
+            $"$shortcut.Description={description};" +
+            $"$shortcut.IconLocation={Ps(InstalledExe + ",0")};" +
             "$shortcut.Save();";
 
         using var process = Process.Start(new ProcessStartInfo
