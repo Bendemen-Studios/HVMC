@@ -370,3 +370,19 @@ test('organization license reservation, redemption, expiration, revocation and s
     assert.deepEqual((await r.json()).licenses.map(x=>x.organizationId),[org]);
   } finally { await fixture.close(); }
 });
+
+test('unlimited quota reserves and assigns seats without a cap; finite conversion cannot undercut usage', async () => {
+  const f=await createFixture();
+  try {
+    const put=limit=>fetch(f.baseUrl+'/v1/admin/pc-licenses',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({organizationId:null,limit})});
+    assert.equal((await put(null)).status,200);
+    assert.equal(licenseUsage(f.db,null).available,null);
+    const code=await issueCode(f.baseUrl);
+    assert.equal((await registerPc(f.baseUrl,'unlimited-pc',code)).status,200);
+    await issueCode(f.baseUrl);
+    assert.equal(licenseUsage(f.db,null).limit,null);
+    assert.equal((await put(1)).status,409);
+    assert.equal((await put(2)).status,200);
+    assert.equal(licenseUsage(f.db,null).available,0);
+  } finally {await f.close();}
+});
