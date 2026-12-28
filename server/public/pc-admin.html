@@ -4,7 +4,7 @@ function renderLicenses(){
   const target=document.getElementById('licenseList');
   const select=document.getElementById('licenseOrg');
   const old=select.value;
-  select.replaceChildren(...cachedLicenses.map(x=>new Option(x.name+' ('+x.available+' vrij)',x.organizationId??'central')));
+  select.replaceChildren(...cachedLicenses.map(x=>new Option(x.name+' ('+(x.available===null?'onbeperkt':x.available+' vrij')+')',x.organizationId??'central')));
   if([...select.options].some(o=>o.value===old))select.value=old;
   document.getElementById('generateBtn').disabled=!cachedLicenses.some(x=>String(x.organizationId??'central')===select.value&&(x.available===null||x.available>0));
   target.replaceChildren();
