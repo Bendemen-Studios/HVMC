@@ -272,24 +272,36 @@ Alle leases én Microsoft-koppelingen resetten?|Reset all leases and Microsoft l
     }
     for(const child of root.childNodes)translate(child);
   }
-  // The selector is available on every page, including unauthenticated pages.
-  const selector=document.createElement('select');
-  selector.setAttribute('aria-label','Language / Taal');
-  selector.setAttribute('translate','no');
-  selector.style.cssText='width:auto;min-width:110px;padding:8px 12px;border:1px solid #dfd8c8;border-radius:10px;background:#fff;color:#20251f;font:inherit;';
-  for(const [code,label] of [['nl','Nederlands'],['en','English']])selector.add(new Option(label,code));
-  selector.value=language;
-  selector.onchange=()=>{
-    localStorage.setItem('hvmc_language',selector.value);
-    const code=document.querySelector('#invitation #code')?.value;
-    if(code&&/^[A-Z0-9]{10}$/.test(code)){
-      // The activation page removes the invitation fragment from the address bar.
-      history.replaceState(null,'',location.pathname+location.search+'#'+code);location.reload();
-    }else location.reload();
-  };
+  // Explicit language buttons on all pages, including login and activation.
   const container=document.createElement('div');
-  container.style.cssText='display:flex;justify-content:flex-end;max-width:1400px;margin:12px auto 0;padding:0 20px;';
-  container.append(selector);document.body.prepend(container);
+  container.style.cssText='display:flex;justify-content:flex-end;align-items:center;gap:8px;max-width:1400px;margin:12px auto 0;padding:0 20px;';
+  container.setAttribute('translate','no');
+  const label=document.createElement('span');
+  label.textContent=language==='en'?'Language':'Taal';
+  label.style.cssText='font-size:13px;font-weight:600;color:#68716a;';
+  container.append(label);
+  const group=document.createElement('div');
+  group.setAttribute('role','group');
+  group.setAttribute('aria-label','Language / Taal');
+  group.style.cssText='display:inline-flex;gap:3px;padding:3px;border:1px solid #dfd8c8;border-radius:10px;background:#fff;';
+  for(const [code,name] of [['nl','Nederlands'],['en','English']]){
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent=name;
+    button.setAttribute('lang',code);
+    button.setAttribute('aria-pressed',String(language===code));
+    button.style.cssText='margin:0;width:auto;min-width:0;min-height:36px;border:0;border-radius:7px;padding:7px 10px;font:inherit;font-size:13px;font-weight:600;cursor:pointer;background:'+(language===code?'#d7a62f':'transparent')+';color:#20251f;';
+    button.onclick=()=>{
+      if(code===language)return;
+      localStorage.setItem('hvmc_language',code);
+      const activationCode=document.querySelector('#invitation #code')?.value;
+      if(activationCode&&/^[A-Z0-9]{10}$/.test(activationCode))
+        history.replaceState(null,'',location.pathname+location.search+'#'+activationCode);
+      location.reload();
+    };
+    group.append(button);
+  }
+  container.append(group);document.body.prepend(container);
   translate(document.documentElement);
   if(language==='en'){
     new MutationObserver(records=>{
