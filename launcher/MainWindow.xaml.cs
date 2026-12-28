@@ -1,3 +1,4 @@
+using HVMCLauncher.Localization;
 using CmlLib.Core;
 using CmlLib.Core.Auth;
 using CmlLib.Core.ProcessBuilder;
@@ -111,6 +112,41 @@ public partial class MainWindow : Window
     private Task<bool>? _startupVersionCheckTask;
     private Process? _minecraftProcess;
 
+    private string _statusSource = "Klaar om te spelen.";
+    private string _loadingSource = "Controleren op updates...";
+    private string _playSource = "SPELEN";
+
+    private void ApplyLanguage()
+    {
+        AuthorizationHeading.Text = LauncherLanguage.T("LICENTIE ACTIVEREN");
+        AuthorizationHint.Text = LauncherLanguage.T("Plak de licentiecode of activatielink van je beheerder.");
+        AuthorizeButton.Content = LauncherLanguage.T("LICENTIE ACTIVEREN");
+        ExitButton.Content = LauncherLanguage.T("AFSLUITEN");
+        PlayButton.Content = LauncherLanguage.T(_playSource);
+        StatusText.Text = LauncherLanguage.T(_statusSource);
+        LoadingText.Text = LauncherLanguage.T(_loadingSource);
+        RefreshVersionDisplay();
+    }
+
+    private void LanguageSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (LanguageSwitch.SelectedIndex < 0) return;
+        var language = LanguageSwitch.SelectedIndex == 1 ? "en" : "nl";
+        if (!LauncherLanguage.TrySet(language))
+        {
+            LanguageSwitch.SelectedIndex = LauncherLanguage.IsEnglish ? 1 : 0;
+            System.Windows.MessageBox.Show(this, LauncherLanguage.T("Taal kon niet worden opgeslagen."), "HVMC");
+            return;
+        }
+        ApplyLanguage();
+    }
+
+    private void SetPlayLabel(string source)
+    {
+        _playSource = source;
+        PlayButton.Content = LauncherLanguage.T(source);
+    }
+
     public MainWindow()
     {
         InitializeComponent();
@@ -118,7 +154,9 @@ public partial class MainWindow : Window
         // The release workflow uses major.minor versions (for example 3.57).
         // App.AppVersion is the assembly version (for example 3.57.0), so show
         // the actual release number without the implicit .0 build component.
-        RefreshVersionDisplay();
+        LanguageSwitch.SelectedIndex = LauncherLanguage.IsEnglish ? 1 : 0;
+        LanguageSwitch.SelectionChanged += LanguageSwitch_SelectionChanged;
+        ApplyLanguage();
 
         Directory.CreateDirectory(_root);
         WriteLauncherLog("Launcher gestart.");
@@ -389,7 +427,7 @@ public partial class MainWindow : Window
             // Minecraft is now actually running. Keep the play button visibly
             // disabled so users cannot mistake an active session for another
             // launch action.
-            PlayButton.Content = "MINECRAFT DRAAIT";
+            SetPlayLabel("MINECRAFT DRAAIT");
             PlayButton.IsEnabled = false;
             SetStatus("Minecraft draait.");
             await SendLeaseHeartbeatAsync(_clientId, _deviceToken, _leaseId);
@@ -429,12 +467,12 @@ public partial class MainWindow : Window
             await ReleaseLeaseSafeAsync();
             await EnsurePreviousMinecraftProcessStoppedAsync();
             _playInProgress = false;
-            PlayButton.Content = "SPELEN";
+            SetPlayLabel("SPELEN");
             PlayButton.IsEnabled = !AuthorizationPanel.IsVisible;
             ExitButton.IsEnabled = true;
             // Do not overwrite an error status with "Klaar om te spelen".
             if (AuthorizationPanel.Visibility != Visibility.Visible && !_deviceBlocked
-                && !StatusText.Text.StartsWith("Minecraft is gestopt", StringComparison.OrdinalIgnoreCase))
+                && !_statusSource.StartsWith("Minecraft is gestopt", StringComparison.OrdinalIgnoreCase))
                 SetStatus("Klaar om te spelen.");
         }
     }
@@ -716,7 +754,7 @@ public partial class MainWindow : Window
             {
                 System.Windows.MessageBox.Show(
                     this,
-                    "Je bent geblokkeerd, Neem contact op met info@bendemen.nl voor meer informatie.",
+                    LauncherLanguage.T("Je bent geblokkeerd, Neem contact op met info@bendemen.nl voor meer informatie."),
                     "HVMC",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -729,7 +767,8 @@ public partial class MainWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
-            LoadingText.Text = message;
+            _loadingSource = message;
+            LoadingText.Text = LauncherLanguage.T(message);
             LoadingOverlay.Visibility = Visibility.Visible;
             PlayButton.IsEnabled = false;
         });
@@ -737,7 +776,7 @@ public partial class MainWindow : Window
 
     private void SetLoadingText(string message)
     {
-        Dispatcher.Invoke(() => LoadingText.Text = message);
+        Dispatcher.Invoke(() => { _loadingSource = message; LoadingText.Text = LauncherLanguage.T(message); });
     }
 
     private void HideLoading()
@@ -1153,7 +1192,7 @@ public partial class MainWindow : Window
         var statePath = Path.Combine(_root, "state.json");
         if (!File.Exists(statePath))
         {
-            VersionText.Text = $"{launcherText} | Modpack nog niet geïnstalleerd";
+            VersionText.Text = $"{launcherText} | {LauncherLanguage.T("Modpack nog niet geïnstalleerd")}";
             return;
         }
 
@@ -1173,7 +1212,7 @@ public partial class MainWindow : Window
 
             if (string.IsNullOrWhiteSpace(minecraftVersion))
             {
-                VersionText.Text = $"{launcherText} | Modpackstatus onbekend";
+                VersionText.Text = $"{launcherText} | {LauncherLanguage.T("Modpackstatus onbekend")}";
                 return;
             }
 
@@ -1186,7 +1225,7 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             WriteLauncherLog($"Lokale modpackversie kon niet worden weergegeven: {ex.Message}");
-            VersionText.Text = $"{launcherText} | Modpackstatus niet leesbaar";
+            VersionText.Text = $"{launcherText} | {LauncherLanguage.T("Modpackstatus niet leesbaar")}";
         }
     }
 
@@ -1520,7 +1559,7 @@ public partial class MainWindow : Window
         return string.IsNullOrWhiteSpace(json) ? "Onbekende serverfout." : json;
     }
 
-    private void SetStatus(string text) => Dispatcher.Invoke(() => StatusText.Text = text);
+    private void SetStatus(string text) => Dispatcher.Invoke(() => { _statusSource = text; StatusText.Text = LauncherLanguage.T(text); });
 
     private static string GetFriendlyError(Exception ex)
     {
@@ -1561,15 +1600,15 @@ public partial class MainWindow : Window
 
     private void ShowError(string title, Exception ex)
     {
-        var message = GetFriendlyError(ex);
+        var message = LauncherLanguage.T(GetFriendlyError(ex));
 
         if (_contentUpdateFailed)
         {
-            var detail = string.IsNullOrWhiteSpace(message) ? "Geen aanvullende foutdetails beschikbaar." : message;
+            var detail = string.IsNullOrWhiteSpace(message) ? LauncherLanguage.T("Geen aanvullende foutdetails beschikbaar.") : message;
             var retry = System.Windows.MessageBox.Show(
                 this,
-                "HVMC kon de benodigde bestanden niet bijwerken.\n\nOorzaak:\n" + detail + "\n\nHet volledige logbestand staat hier:\n" + Path.Combine(_root, "bootstrapper.log") + "\n\nWil je het opnieuw proberen?",
-                title,
+                LauncherLanguage.T("HVMC kon de benodigde bestanden niet bijwerken.") + "\n\n" + LauncherLanguage.T("Oorzaak:") + "\n" + detail + "\n\n" + LauncherLanguage.T("Het volledige logbestand staat hier:") + "\n" + Path.Combine(_root, "bootstrapper.log") + "\n\n" + LauncherLanguage.T("Wil je het opnieuw proberen?"),
+                LauncherLanguage.T(title),
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Error);
 
@@ -1584,7 +1623,7 @@ public partial class MainWindow : Window
         System.Windows.MessageBox.Show(
             this,
             message,
-            title,
+            LauncherLanguage.T(title),
             MessageBoxButton.OK,
             MessageBoxImage.Error);
     }
