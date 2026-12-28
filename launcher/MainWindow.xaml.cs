@@ -856,6 +856,12 @@ public partial class MainWindow : Window
             return false;
         }
 
+        if (remoteVersion < new Version(3, 81))
+        {
+            WriteLauncherLog("Legacy launcher geweigerd: centrale updatecontrole vereist v3.81 of hoger.");
+            return false;
+        }
+
         if (remoteVersion.Major == currentVersion.Major && remoteVersion.Minor == currentVersion.Minor)
         {
             // Keep the local version file synchronized with the version that
