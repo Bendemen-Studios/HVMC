@@ -147,7 +147,7 @@ public partial class MainWindow : Window
         {
             AuthorizationPanel.Visibility = Visibility.Visible;
             PlayButton.IsEnabled = false;
-            SetStatus("Deze pc moet eenmalig worden geautoriseerd.");
+            SetStatus("Activeer eenmalig de licentie voor deze pc.");
         }
         else
         {
@@ -236,7 +236,7 @@ public partial class MainWindow : Window
         if (response.StatusCode != System.Net.HttpStatusCode.NotFound && response.StatusCode != System.Net.HttpStatusCode.Unauthorized && response.StatusCode != System.Net.HttpStatusCode.Forbidden) throw new InvalidOperationException(GetError(json));
         AuthorizationPanel.Visibility = Visibility.Visible;
         AuthorizationCodeBox.Focus();
-        SetStatus("Deze pc moet eenmalig worden geautoriseerd.");
+        SetStatus("Activeer eenmalig de licentie voor deze pc.");
         return false;
     }
 
@@ -245,8 +245,14 @@ public partial class MainWindow : Window
         AuthorizeButton.IsEnabled = false;
         try
         {
-            var code = AuthorizationCodeBox.Text.Trim().ToUpperInvariant();
-            if (code.Length != 10) throw new InvalidOperationException("Vul de 10-karakter HVMC pc-autorisatiecode in.");
+            var code = AuthorizationCodeBox.Text.Trim();
+            if (Uri.TryCreate(code, UriKind.Absolute, out var activationUri) &&
+                activationUri.Scheme == Uri.UriSchemeHttps && activationUri.IsDefaultPort &&
+                activationUri.Host.Equals("accounts.hvmc.nl", StringComparison.OrdinalIgnoreCase) &&
+                activationUri.AbsolutePath.Equals("/activate.html", StringComparison.Ordinal))
+                code = activationUri.Fragment.TrimStart('#');
+            code = code.ToUpperInvariant();
+            if (!System.Text.RegularExpressions.Regex.IsMatch(code, "^[A-Z0-9]{10}$")) throw new InvalidOperationException("Vul de 10-karakter HVMC licentiecode of activatielink in.");
             _clientId ??= GetStableClientId();
             var name = Environment.MachineName;
             using var content = new StringContent(JsonSerializer.Serialize(new { clientId = _clientId, code, name }), Encoding.UTF8, "application/json");
@@ -1538,3 +1544,4 @@ public partial class MainWindow : Window
     private sealed record PcRegistrationResponse(string DeviceToken);
     private sealed record LeaseResponse(string LeaseId, string Username, string MinecraftAccessToken, string Uuid, string? Xuid, string AccountName);
 }
+
