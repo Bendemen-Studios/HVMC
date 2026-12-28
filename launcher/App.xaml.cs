@@ -20,11 +20,23 @@ public partial class App : System.Windows.Application
 
     private static readonly string InstallDir = Path.Combine(Root, "App");
     private static readonly string InstalledExe = Path.Combine(InstallDir, "HVMC.exe");
+    private static readonly string InstalledAgent = Path.Combine(InstallDir, "HVMC.UpdateAgent.exe");
+    private const string AgentResource = "HVMC.BundledUpdateAgent.exe";
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string AgentRunValue = "HVMC Update Agent";
 
     private async void Application_Startup(object sender, StartupEventArgs e)
     {
         try
         {
+            // CI smoke test of the actual published single-file artifact;
+            // this mode never touches the user's installation or registry.
+            if (e.Args.Any(a => string.Equals(a, "--verify-bundled-agent", StringComparison.OrdinalIgnoreCase)))
+            {
+                Shutdown(VerifyBundledAgent() ? 0 : 1);
+                return;
+            }
+
             if (e.Args.Any(a => string.Equals(a, "--uninstall", StringComparison.OrdinalIgnoreCase)))
             {
                 Uninstall();
@@ -68,6 +80,11 @@ public partial class App : System.Windows.Application
                 return;
             }
 
+            // Old v3.78 clients download HVMC.exe directly, not the Setup.
+            // Bootstrap their persistent updater locally from the trusted bundle
+            // before MainWindow chooses between agent and legacy update flows.
+            EnsureBundledUpdateAgent();
+
             // Do not block the first WPF frame on a network release check.
             // MainWindow performs the launcher update check once it is visible.
 
@@ -88,6 +105,118 @@ public partial class App : System.Windows.Application
             ShowErrorDialog("HVMC starten mislukt", ex, null);
             Shutdown(1);
         }
+    }
+
+    private static bool TryAgentVersion(string file, out Version version)
+    {
+        version = new Version(0, 0);
+        try
+        {
+            if (!File.Exists(file) || new FileInfo(file).Length < 1_000_000) return false;
+            using var stream = File.OpenRead(file);
+            if (stream.ReadByte() != 0x4D || stream.ReadByte() != 0x5A) return false;
+            if (!Version.TryParse(FileVersionInfo.GetVersionInfo(file).FileVersion, out var parsed)) return false;
+            version = parsed;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static int CompareRelease(Version a, Version b)
+    {
+        var major = a.Major.CompareTo(b.Major);
+        return major == 0 ? a.Minor.CompareTo(b.Minor) : major;
+    }
+
+    private static bool ExtractBundledAgent(string path, Version expected)
+    {
+        using var resource = typeof(App).Assembly.GetManifestResourceStream(AgentResource);
+        if (resource is null) return false;
+        using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            resource.CopyTo(output);
+        return TryAgentVersion(path, out var extracted) && CompareRelease(extracted, expected) == 0;
+    }
+
+    private static bool VerifyBundledAgent()
+    {
+        var temp = Path.Combine(Path.GetTempPath(), $"HVMC-agent-probe-{Guid.NewGuid():N}.exe");
+        try { return Version.TryParse(AppVersion, out var expected) && ExtractBundledAgent(temp, expected); }
+        catch { return false; }
+        finally { try { File.Delete(temp); } catch { } }
+    }
+
+    private static void StopInstalledAgent()
+    {
+        foreach (var process in Process.GetProcessesByName("HVMC.UpdateAgent"))
+        {
+            using (process)
+            {
+                string? processPath;
+                try { processPath = process.MainModule?.FileName; }
+                catch { continue; } // Another account or an already exited process.
+                if (!string.Equals(processPath, InstalledAgent, StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    // Stop only this installation's updater, not Minecraft or
+                    // another user's processes. The launcher is currently live.
+                    process.Kill();
+                    if (!process.WaitForExit(5000)) throw new IOException("HVMC Update Agent is nog actief.");
+                }
+                catch (InvalidOperationException) { } // Already exited.
+            }
+        }
+    }
+
+    private static void LogAgentMigration(Exception ex)
+    {
+        try { File.AppendAllText(Path.Combine(Root, "launcher.log"), $"[{DateTime.Now:O}] Update Agent migratie: {ex.Message}{Environment.NewLine}"); } catch { }
+    }
+
+    private static void EnsureBundledUpdateAgent()
+    {
+        var temp = Path.Combine(InstallDir, $"HVMC-agent-{Guid.NewGuid():N}.new.exe");
+        try
+        {
+            if (!Version.TryParse(AppVersion, out var expected)) return;
+            if (!TryAgentVersion(InstalledAgent, out var installed) || CompareRelease(installed, expected) < 0)
+            {
+                // Dev builds without an embedded agent still use the existing
+                // fallback updater. Never remove an existing agent on failure.
+                if (ExtractBundledAgent(temp, expected))
+                {
+                    StopInstalledAgent();
+                    File.Move(temp, InstalledAgent, overwrite: true);
+                }
+            }
+        }
+        catch (Exception ex) { LogAgentMigration(ex); }
+        finally { try { File.Delete(temp); } catch { } }
+
+        // Even if extraction/replacement failed, restart an existing valid
+        // updater. If none exists MainWindow uses its regular fallback.
+        // Never downgrade an already newer agent during a launcher rollback.
+        if (!TryAgentVersion(InstalledAgent, out _)) return;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RunKey, true);
+            key?.SetValue(AgentRunValue, $"\"{InstalledAgent}\" --target \"{InstalledExe}\"");
+        }
+        catch (Exception ex) { LogAgentMigration(ex); }
+
+        try
+        {
+            // The updater owns a per-user mutex; starting an extra instance is
+            // harmless if another is already active. No elevation is required.
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = InstalledAgent,
+                WorkingDirectory = InstallDir,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                ArgumentList = { "--target", InstalledExe }
+            })?.Dispose();
+        }
+        catch (Exception ex) { LogAgentMigration(ex); }
     }
 
     private static bool ShowErrorDialog(string title, Exception ex, string? retryText)
@@ -220,6 +349,14 @@ public partial class App : System.Windows.Application
 
     private static void Uninstall()
     {
+        try
+        {
+            using var run = Registry.CurrentUser.OpenSubKey(RunKey, true);
+            run?.DeleteValue(AgentRunValue, false);
+            StopInstalledAgent();
+        }
+        catch { }
+
         try
         {
             var startMenuShortcut = Path.Combine(

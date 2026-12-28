@@ -211,6 +211,15 @@ jobs:
             )
           }
 
+      - name: Publish background update agent
+        run: dotnet publish updater-agent/HVMC.UpdateAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/UpdateAgent
+      - name: Verify background update agent
+        shell: pwsh
+        run: |
+          $agent = "artifacts/UpdateAgent/HVMC.UpdateAgent.exe"
+          if (-not (Test-Path -LiteralPath $agent)) { throw "HVMC.UpdateAgent.exe ontbreekt." }
+          if ((Get-Item -LiteralPath $agent).Length -lt 1MB) { throw "HVMC.UpdateAgent.exe lijkt ongeldig." }
+
       - name: Restore
         run: dotnet restore launcher/HVMCLauncher.csproj
 
@@ -227,15 +236,11 @@ jobs:
           $pe = [IO.File]::ReadAllBytes($exe)
           if ($pe.Length -lt 2 -or $pe[0] -ne 0x4D -or $pe[1] -ne 0x5A) { throw "HVMC.exe heeft geen geldige MZ/PE-header." }
           Write-Host "Launcher artifact OK: $($item.Length) bytes"
-
-      - name: Publish background update agent
-        run: dotnet publish updater-agent/HVMC.UpdateAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o artifacts/UpdateAgent
-      - name: Verify background update agent
-        shell: pwsh
-        run: |
-          $agent = "artifacts/UpdateAgent/HVMC.UpdateAgent.exe"
-          if (-not (Test-Path -LiteralPath $agent)) { throw "HVMC.UpdateAgent.exe ontbreekt." }
-          if ((Get-Item -LiteralPath $agent).Length -lt 1MB) { throw "HVMC.UpdateAgent.exe lijkt ongeldig." }
+          # Exercise the published single-file EXE itself: verify the bundled
+          # agent can be extracted and matches this release, without installing.
+          $probe = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--verify-bundled-agent' -PassThru
+          if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Bundled legacy migration probe timed out' }
+          if ($probe.ExitCode -ne 0) { throw "Bundled legacy migration probe failed: $($probe.ExitCode)" }
 
       - name: Install Inno Setup
         shell: pwsh
@@ -286,3 +291,4 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Cross-platform release asset build could not be started for $tag."
           }
+
