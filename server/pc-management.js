@@ -76,7 +76,13 @@ export function registerPcManagement(app, db, {
       res.status(401).json({ error: 'Deze pc is nog niet geautoriseerd.', codeRequired: true });
       return null;
     }
-    const pc = db.prepare('SELECT * FROM pcs WHERE client_id=? AND deleted=0').get(clientId);
+    const pc = db.prepare('SELECT * FROM pcs WHERE client_id=?').get(clientId);
+    // Existing launchers stop Minecraft on a forbidden/blocked heartbeat.
+    // A revoked seat must trigger that path, but /pc/status still allows fresh activation.
+    if (pc?.deleted) {
+      res.status(403).json({ error: 'Deze PC-licentie is ingetrokken.', blocked: true, codeRequired: true, licenseRevoked: true });
+      return null;
+    }
     if (!pc) {
       res.status(403).json({ error: 'Deze pc is nog niet geautoriseerd.', codeRequired: true });
       return null;
@@ -84,7 +90,7 @@ export function registerPcManagement(app, db, {
     const suppliedHash = Buffer.from(hash(token));
     const storedHash = Buffer.from(pc.device_token_hash || '');
     if (suppliedHash.length !== storedHash.length || !crypto.timingSafeEqual(suppliedHash, storedHash)) {
-      res.status(403).json({ error: 'Ongeldige pc-autorisatie.', codeRequired: true });
+      res.status(403).json({ error: 'Ongeldige pc-autorisatie.', blocked: true, codeRequired: true });
       return null;
     }
     if (pc.blocked) {
@@ -380,16 +386,16 @@ export function registerPcManagement(app, db, {
     if (!requirePcWrite(req, res)) return;
     const principal = req.adminPrincipal;
     const id = Number(req.params.id);
-    const pc = db.prepare('SELECT client_id,organization_id FROM pcs WHERE id=?').get(id);
-    if (!pc || (principal.role !== 'admin' && pc.organization_id !== principal.organizationId)) {
-      return res.status(404).json({ error: 'PC niet gevonden.' });
-    }
-    db.transaction(() => {
-      db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+    const result = db.transaction(() => {
+      const pc = db.prepare('SELECT client_id,organization_id FROM pcs WHERE id=? AND deleted=0').get(id);
+      if (!pc || (principal.role !== 'admin' && pc.organization_id !== principal.organizationId)) return null;
+      const released = db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
       db.prepare('UPDATE pcs SET deleted=1,blocked=1,device_token_hash=? WHERE id=?')
         .run(hash(crypto.randomBytes(32).toString('base64url')), id);
+      return { ok: true, releasedLeases: released.changes, ...licenseUsage(db, pc.organization_id) };
     }).immediate();
-    res.json({ ok: true });
+    if (!result) return res.status(404).json({ error: 'PC niet gevonden.' });
+    res.json(result);
   });
 
   app.use('/v1/launcher/lease', (req, res, next) => {

@@ -40,6 +40,8 @@ async function createFixture() {
     requirePcWrite,
     reservedAdminUsername: 'test-root'
   });
+  // Probe the same device middleware used by every launcher lease endpoint.
+  app.post('/v1/launcher/lease/test', (req, res) => res.json({ ok: true }));
   db.prepare('UPDATE pc_license_limits SET seat_limit=100 WHERE scope_id=0').run();
   const server = await new Promise((resolve, reject) => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
@@ -385,4 +387,56 @@ test('unlimited quota reserves and assigns seats without a cap; finite conversio
     assert.equal((await put(2)).status,200);
     assert.equal(licenseUsage(f.db,null).available,0);
   } finally {await f.close();}
+});
+
+
+test('school admin revokes an active PC license, releases its seat and lease, and invalidates the old token', async () => {
+  const f = await createFixture();
+  try {
+    const org = Number(f.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('School revoke',new Date().toISOString()).lastInsertRowid);
+    const other = Number(f.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Other school revoke',new Date().toISOString()).lastInsertRowid);
+    const code = await issueOrgCode(f.baseUrl, org);
+    f.db.prepare('UPDATE pc_license_limits SET seat_limit=1 WHERE scope_id=?').run(org);
+    const pc = await (await registerPc(f.baseUrl,'revoked-school-pc',code)).json();
+    const device = token => ({'content-type':'application/json','x-hvmc-device-token':token,'x-hvmc-client-id':'revoked-school-pc'});
+    const heartbeat = (path, token=pc.deviceToken) => fetch(f.baseUrl+path,{method:'POST',headers:device(token),body:JSON.stringify({clientId:'revoked-school-pc'})});
+    const revoke = (role,scope) => fetch(f.baseUrl+'/v1/admin/pcs/'+pc.pcId,{method:'DELETE',headers:adminHeaders(role,scope)});
+    f.db.prepare('INSERT INTO accounts(id,slot,label,organization_id) VALUES(1,?,?,?)').run('001','Linked account',org);
+    f.db.prepare('INSERT INTO leases(id,account_id,client_id,expires_at) VALUES(?,?,?,?)').run('active-lease',1,'revoked-school-pc',new Date(Date.now()+60000).toISOString());
+    assert.equal((await heartbeat('/v1/launcher/pc/heartbeat')).status,200);
+    assert.equal((await heartbeat('/v1/launcher/lease/test')).status,200);
+    assert.equal(licenseUsage(f.db,org).available,0);
+    assert.equal((await revoke('org_viewer',org)).status,403);
+    assert.equal((await revoke('org_admin',other)).status,404);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM leases').get().n,1);
+    const result = await revoke('org_admin',org);
+    assert.equal(result.status,200);
+    const usage = await result.json();
+    assert.equal(usage.releasedLeases,1);
+    assert.equal(usage.available,1);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM leases').get().n,0);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS n FROM accounts').get().n,1);
+    assert.equal((await revoke('org_admin',org)).status,404);
+    for(const path of ['/v1/launcher/pc/heartbeat','/v1/launcher/lease/test']){
+      const response=await heartbeat(path);
+      assert.equal(response.status,403);
+      assert.deepEqual(await response.json(),{error:'Deze PC-licentie is ingetrokken.',blocked:true,codeRequired:true,licenseRevoked:true});
+    }
+    const status=await fetch(f.baseUrl+'/v1/launcher/pc/status?clientId=revoked-school-pc',{headers:device(pc.deviceToken)});
+    assert.equal(status.status,404);
+    assert.equal((await status.json()).codeRequired,true);
+    const invitation=await fetch(f.baseUrl+'/v1/admin/pc-codes',{method:'POST',headers:adminHeaders('org_admin',org)});
+    assert.equal(invitation.status,200);
+    const next=await invitation.json();
+    assert.equal(licenseUsage(f.db,org).available,0);
+    assert.equal((await registerPc(f.baseUrl,'revoked-school-pc',code)).status,401);
+    const fresh=await (await registerPc(f.baseUrl,'revoked-school-pc',next.code)).json();
+    assert.equal(fresh.pcId,pc.pcId);
+    assert.notEqual(fresh.deviceToken,pc.deviceToken);
+    const stale=await heartbeat('/v1/launcher/lease/test');
+    assert.equal(stale.status,403);
+    assert.equal((await stale.json()).blocked,true);
+    assert.equal((await heartbeat('/v1/launcher/pc/heartbeat',fresh.deviceToken)).status,200);
+    assert.equal(licenseUsage(f.db,org).assigned,1);
+  } finally { await f.close(); }
 });
