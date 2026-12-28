@@ -752,8 +752,8 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
     let lease;
     try {
       lease = db.transaction(() => {
-        const pc = db.prepare('SELECT organization_id,blocked,deleted FROM pcs WHERE id=? AND client_id=?').get(req.hvmcPc.id, clientId);
-        if (!pc || pc.blocked || pc.deleted || pc.organization_id !== req.hvmcPc.organization_id) {
+        const pc = db.prepare('SELECT organization_id,blocked,deleted,device_token_hash FROM pcs WHERE id=? AND client_id=?').get(req.hvmcPc.id, clientId);
+        if (!pc || pc.blocked || pc.deleted || pc.organization_id !== req.hvmcPc.organization_id || pc.device_token_hash !== req.hvmcPc.device_token_hash) {
           throw Object.assign(new Error('PC-licentie niet meer actief.'), { status: 403 });
         }
         if (db.prepare('SELECT 1 FROM leases WHERE client_id=?').get(clientId)) {
@@ -846,7 +846,7 @@ app.post('/v1/launcher/lease/heartbeat', (req, res) => {
   const clientId = String(req.body?.clientId || '').slice(0, 200);
   if (!leaseId || !clientId) return res.status(400).json({ error: 'leaseId and clientId are required' });
   const lease = db.prepare('SELECT * FROM leases WHERE id = ? AND client_id = ?').get(leaseId, clientId);
-  if (!lease) return res.status(404).json({ error: 'Lease niet gevonden.' });
+  if (!lease) return res.status(403).json({ error: 'Minecraft-sessie is niet meer actief.', blocked: true });
   const expires = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString();
   db.prepare('UPDATE leases SET heartbeat_at = ?, expires_at = ? WHERE id = ?').run(new Date().toISOString(), expires, leaseId);
   res.json({ ok: true, expiresAt: expires });
