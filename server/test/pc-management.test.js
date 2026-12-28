@@ -440,3 +440,65 @@ test('school admin revokes an active PC license, releases its seat and lease, an
     assert.equal(licenseUsage(f.db,org).assigned,1);
   } finally { await f.close(); }
 });
+
+test('production server isolates organization sessions from the central pool, including direct pages and stale leases', async () => {
+  const { spawn } = await import('node:child_process');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { createHash } = await import('node:crypto');
+  const dir = await mkdtemp(join(tmpdir(),'hvmc-tenant-'));
+  const dbPath = join(dir,'test.db');
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const child = spawn(process.execPath,['server.js'],{
+    cwd:new URL('../',import.meta.url),
+    env:{...process.env,PORT:'0',DB_PATH:dbPath,MICROSOFT_CLIENT_ID:'test-client',ADMIN_USERNAME:'test-root',ADMIN_PASSWORD_HASH:'unused',POOL_ENCRYPTION_KEY:Buffer.alloc(32).toString('base64'),ADMIN_TOKEN:''},
+    stdio:['ignore','pipe','pipe']
+  });
+  let db;
+  try {
+    const port = await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(new Error('server startup timeout')),10000);
+      child.stdout.on('data',chunk=>{
+        const match=String(chunk).match(/listening on 127\.0\.0\.1:(\d+)/);
+        if(match){clearTimeout(timer);resolve(Number(match[1]));}
+      });
+      child.once('error',error=>{clearTimeout(timer);reject(error);});
+      child.once('exit',code=>{clearTimeout(timer);reject(new Error('server exited '+code));});
+    });
+    db=new Database(dbPath);
+    const stamp=new Date().toISOString(),future=new Date(Date.now()+3600000).toISOString();
+    db.prepare("INSERT INTO organizations(id,name,created_at) VALUES (10,'School A',?),(20,'School B',?)").run(stamp,stamp);
+    db.prepare("INSERT INTO organization_admins(organization_id,username,email,password_hash,role,created_at) VALUES (10,'school','school@example.test','unused','org_admin',?)").run(stamp);
+    const session=db.prepare('INSERT INTO admin_sessions(token_hash,username,role,expires_at,created_at,organization_id) VALUES (?,?,?,?,?,?)');
+    session.run(hash('school-token'),'school','org_admin',future,stamp,10);
+    session.run(hash('root-token'),'test-root','admin',future,stamp,null);
+    session.run(hash('orphan-token'),'school','org_admin',future,stamp,null);
+    const insertPc=db.prepare('INSERT INTO pcs(client_id,name,device_token_hash,organization_id,created_at) VALUES(?,?,?,?,?)');
+    const pc=insertPc.run('school-pc','School PC',hash('device-token'),10,stamp).lastInsertRowid;
+    const central=insertPc.run('central-pc','Central PC',hash('central-device'),null,stamp).lastInsertRowid;
+    const account=db.prepare('SELECT id FROM accounts WHERE organization_id IS NULL LIMIT 1').get().id;
+    db.prepare('INSERT INTO leases(id,account_id,client_id,acquired_at,heartbeat_at,expires_at) VALUES(?,?,?,?,?,?)').run('bad-lease',account,'school-pc',stamp,stamp,future);
+    const base='http://127.0.0.1:'+port, auth={Authorization:'Bearer school-token'};
+    for(const [method,path] of [['GET','/v1/status'],['GET','/v1/admin/releases'],['POST','/v1/admin/accounts'],['PATCH','/v1/admin/accounts/'+account],['DELETE','/v1/admin/accounts/'+account],['POST','/v1/admin/accounts/'+account+'/link/start'],['PUT','/v1/admin/pc-licenses']]){
+      const r=await fetch(base+path,{method,headers:auth});assert.equal(r.status,403,path);
+    }
+    for(const path of ['/admin','/admin.html','/org-admins.html']){
+      const r=await fetch(base+path,{headers:{Cookie:'hvmc_admin_session=school-token'},redirect:'manual'});
+      assert.equal(r.status,302,path);assert.equal(r.headers.get('location'),'/admin/pcs');
+    }
+    assert.equal((await fetch(base+'/v1/status',{headers:{Authorization:'Bearer invalid',Cookie:'hvmc_admin_session=root-token'}})).status,401);
+    assert.equal((await fetch(base+'/v1/admin/pcs',{headers:{Authorization:'Bearer orphan-token'}})).status,401);
+    assert.equal((await fetch(base+'/v1/status',{headers:{Authorization:'Bearer root-token'}})).status,200);
+    const pcs=await (await fetch(base+'/v1/admin/pcs',{headers:auth})).json();
+    assert.equal(pcs.pcs.length,1);assert.equal(pcs.pcs[0].id,Number(pc));assert.equal(pcs.pcs[0].account_label,null);assert.equal(pcs.pcs[0].lease_id,null);
+    const licenses=await (await fetch(base+'/v1/admin/pc-licenses',{headers:auth})).json();
+    assert.deepEqual(licenses.licenses.map(x=>x.organizationId),[10]);
+    assert.equal((await fetch(base+'/v1/admin/pcs/'+central,{method:'DELETE',headers:auth})).status,404);
+    assert.equal((await fetch(base+'/v1/admin/pcs/'+pc,{method:'PATCH',headers:{...auth,'content-type':'application/json'},body:JSON.stringify({organizationId:null})})).status,403);
+    db.prepare("UPDATE organization_admins SET active=0 WHERE username='school'").run();
+    assert.equal((await fetch(base+'/v1/admin/pcs',{headers:auth})).status,401);
+  } finally {
+    db?.close();child.kill();await new Promise(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve();else child.once('exit',resolve);});await rm(dir,{recursive:true,force:true});
+  }
+});

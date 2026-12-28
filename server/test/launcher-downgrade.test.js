@@ -63,3 +63,28 @@ test('legacy versions remain historical but cannot be published or served for au
     assert.equal(data.current.find(x=>x.channel==='launcher').currentReleaseId,1);
   } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}
 });
+
+test('fleet rollout upgrades once, checks migration assets, preserves history and never downgrades', async () => {
+  const { rolloutLauncherUpgrade } = await import('../release-management.js');
+  const db = new Database(':memory:');
+  const app = express();
+  registerReleaseManagement(app, db, { requireAdmin:()=>true });
+  db.prepare("INSERT INTO release_versions(channel,version,source_ref,status,created_by,created_at,published_at) VALUES('launcher','3.97','v3.97','published','test','2026-01-01','2026-01-01')").run();
+  db.exec("UPDATE release_channels SET current_release_id=1 WHERE channel='launcher'");
+  const checked = [];
+  const validate = async (candidate, options) => { checked.push([candidate.sourceRef,options.requireMigrationAgent]); };
+  try {
+    await assert.rejects(rolloutLauncherUpgrade(db,'3.101',{validate:async()=>{throw Error('missing asset');}}),/missing asset/);
+    assert.equal(db.prepare("SELECT current_release_id FROM release_channels WHERE channel='launcher'").get().current_release_id,1);
+    const first = await rolloutLauncherUpgrade(db,'3.101',{validate});
+    assert.equal(first.changed,true);
+    assert.deepEqual(checked,[['v3.101',true]]);
+    assert.equal(db.prepare("SELECT status FROM release_versions WHERE id=1").get().status,'superseded');
+    const before = db.prepare("SELECT published_at FROM release_versions WHERE id=?").get(first.id).published_at;
+    assert.equal((await rolloutLauncherUpgrade(db,'3.101',{validate})).changed,false);
+    assert.equal(db.prepare("SELECT published_at FROM release_versions WHERE id=?").get(first.id).published_at,before);
+    assert.equal(db.prepare("SELECT allow_downgrade FROM release_channels WHERE channel='launcher'").get().allow_downgrade,0);
+    await rolloutLauncherUpgrade(db,'3.102',{validate});
+    await assert.rejects(rolloutLauncherUpgrade(db,'3.101',{validate}),/downgrade/);
+  } finally { db.close(); }
+});
