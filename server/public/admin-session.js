@@ -34,6 +34,17 @@
     if (data.authenticated !== true) throw new Error('Ongeldige sessiecontrole.');
     return data;
   }
+  async function logout() {
+    const token = localStorage.getItem(key) || '';
+    const headers = token ? { Authorization: 'Bearer ' + token } : {};
+    const response = await fetch('/v1/admin/logout', {method:'POST', headers, cache:'no-store'});
+    if (!response.ok && response.status !== 401) throw new Error('Uitloggen mislukt. Probeer opnieuw.');
+    if (localStorage.getItem(key) && localStorage.getItem(key) !== token) return;
+    redirecting = true;
+    localStorage.removeItem(key);
+    sessionStorage.removeItem(challengeKey);
+    location.replace('/admin');
+  }
   function watch(getToken) {
     let checking = false;
     async function tick() {
@@ -56,5 +67,5 @@
       }
     });
   }
-  window.HvmcAdminSession = { request, check, watch, get redirecting() { return redirecting; } };
+  window.HvmcAdminSession = { request, check, watch, logout, get redirecting() { return redirecting; } };
 })();

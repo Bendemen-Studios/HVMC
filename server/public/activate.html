@@ -2,7 +2,7 @@
 <html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Cache-Control" content="no-store"><title>HVMC PC-licentie activeren</title>
 <style>body{font:16px system-ui,sans-serif;background:#f7f5ef;color:#20251f;margin:0;padding:24px}main{max-width:540px;margin:6vh auto;background:#fffdf9;border:1px solid #dfd8c8;padding:26px;border-radius:20px}img{width:50px;height:50px;object-fit:contain}h1{font-size:26px}p,li{line-height:1.55}input{font:700 24px monospace;width:100%;box-sizing:border-box;padding:12px;border:1px solid #cfc6b2;border-radius:10px;letter-spacing:3px}button{background:#e2b84b;border:0;border-radius:10px;padding:12px 16px;font-weight:700;margin-top:12px;cursor:pointer}a{color:#765311}</style></head>
 <body><main><img src="/HV.png" alt="HVMC"><h1>Activeer je PC-licentie</h1><p id="status" role="status">Open de HVMC Launcher op de computer die je wilt activeren.</p><div id="invitation" hidden><label for="code">Jouw licentiecode</label><input id="code" readonly><button id="copy">Kopieer code</button><ol><li>Start de HVMC Launcher op deze PC.</li><li>Plak de code in het autorisatiescherm.</li><li>Bevestig de activatie. Je PC is daarna gekoppeld.</li></ol><p>De uitnodiging kan maar één keer worden gebruikt. Deel de code niet met anderen.</p></div><p>Heb je de launcher nog niet? <a href="https://github.com/Bendemen-Studios/HVMC/releases">Download de HVMC Launcher</a>.</p></main>
-<script>
+<script src="/i18n.js"></script><script>
 const code=location.hash.slice(1).trim().toUpperCase();
 if(/^[A-Z0-9]{10}$/.test(code)){
   document.getElementById('code').value=code;

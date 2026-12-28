@@ -718,6 +718,21 @@ app.post('/v1/admin/accounts/:id/link/poll', async (req, res) => {
   }
 });
 
+// Organization admins can inspect only their assigned accounts; never credentials or tokens.
+app.get('/v1/admin/organization/accounts', (req, res) => {
+  if (!requirePcRead(req, res)) return;
+  const org = Number(req.adminPrincipal.organizationId);
+  if (!['org_admin','org_viewer'].includes(req.adminPrincipal.role) || !Number.isSafeInteger(org) || org <= 0)
+    return res.status(403).json({ error: 'Geen toegang tot deze beheerfunctie.' });
+  cleanupExpired();
+  const accounts = db.prepare(`SELECT a.id,a.organization_id,a.slot,a.label,a.enabled,a.microsoft_username,
+    CASE WHEN a.microsoft_oid IS NULL THEN 0 ELSE 1 END AS linked,
+    EXISTS(SELECT 1 FROM leases l WHERE l.account_id=a.id) AS busy
+    FROM accounts a WHERE a.organization_id=? ORDER BY a.id`).all(org);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ accounts });
+});
+
 app.get('/v1/status', (req, res) => {
   if (!requireAdmin(req, res)) return;
   cleanupExpired();

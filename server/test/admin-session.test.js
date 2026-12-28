@@ -71,3 +71,18 @@ test('logging out in another tab redirects an open protected page',()=>{
   f.listeners.storage({key:'hvmc_admin_session',newValue:null});
   assert.deepEqual(f.urls,['/admin?session=expired']);
 });
+
+test('logout invalidates the server session before clearing local credentials',async()=>{
+  const f=fixture();
+  await f.api.logout();
+  assert.equal(f.requests[0].url,'/v1/admin/logout');
+  assert.equal(f.requests[0].options.method,'POST');
+  assert.equal(f.local.has('hvmc_admin_session'),false);
+  assert.deepEqual(f.urls,['/admin']);
+});
+test('failed logout keeps the session and does not report success',async()=>{
+  const f=fixture(500);
+  await assert.rejects(f.api.logout(),/Uitloggen mislukt/);
+  assert.equal(f.local.get('hvmc_admin_session'),'current');
+  assert.deepEqual(f.urls,[]);
+});
