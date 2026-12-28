@@ -273,6 +273,7 @@ function isAdmin(req) {
   return getAdminPrincipal(req)?.role === 'admin';
 }
 function renewAdminSession(req, res, principal) {
+  if (req.headers['x-hvmc-background'] === '1') return principal;
   const token = getSessionToken(req);
   if (!token || !principal?.expiresAt) return principal;
 
@@ -294,8 +295,12 @@ function renewAdminSession(req, res, principal) {
 }
 function requireAdmin(req, res) {
   const principal = getAdminPrincipal(req);
-  if (!principal || principal.role !== 'admin') {
+  if (!principal) {
     res.status(401).json({ error: 'unauthorized' });
+    return false;
+  }
+  if (principal.role !== 'admin') {
+    res.status(403).json({ error: 'Geen toegang tot deze beheerfunctie.' });
     return false;
   }
   req.adminPrincipal = renewAdminSession(req, res, principal);
