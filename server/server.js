@@ -752,7 +752,14 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
     let lease;
     try {
       lease = db.transaction(() => {
-        const scope = accountOrganizationPredicate(req.hvmcPc?.organization_id ?? null);
+        const pc = db.prepare('SELECT organization_id,blocked,deleted FROM pcs WHERE id=? AND client_id=?').get(req.hvmcPc.id, clientId);
+        if (!pc || pc.blocked || pc.deleted || pc.organization_id !== req.hvmcPc.organization_id) {
+          throw Object.assign(new Error('PC-licentie niet meer actief.'), { status: 403 });
+        }
+        if (db.prepare('SELECT 1 FROM leases WHERE client_id=?').get(clientId)) {
+          throw Object.assign(new Error('Deze PC heeft al een actief Minecraft-account.'), { status: 409 });
+        }
+        const scope = accountOrganizationPredicate(pc.organization_id);
         const accounts = db.prepare(`SELECT accounts.* FROM accounts
           WHERE ${scope.sql}
             AND accounts.enabled = 1
@@ -777,7 +784,7 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
           encryptedRefreshToken: account.microsoft_refresh_token_enc,
           expiresAt: expires.toISOString()
         };
-      })();
+      }).immediate();
     } catch (err) {
       return res.status(err.status || 500).json({ error: err.message || 'internal error' });
     }
@@ -798,6 +805,9 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
       if (token.refresh_token) {
         db.prepare('UPDATE accounts SET microsoft_refresh_token_enc = ? WHERE id = ?')
           .run(encryptSecret(token.refresh_token), lease.accountId);
+      }
+      if (!db.prepare('SELECT 1 FROM leases JOIN pcs ON pcs.client_id=leases.client_id JOIN accounts ON accounts.id=leases.account_id WHERE leases.id=? AND pcs.deleted=0 AND pcs.blocked=0 AND pcs.organization_id IS accounts.organization_id').get(lease.leaseId)) {
+        return res.status(403).json({ error: 'PC-licentie of accountsessie is niet meer actief.' });
       }
       return res.json({
         leaseId: lease.leaseId,
