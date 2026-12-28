@@ -130,7 +130,7 @@ export function registerPcManagement(app, db, {
     const id = requestedScope(req, res, req.body?.organizationId);
     if (id === undefined) return;
     const limit = req.body?.limit;
-    if (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000000)
+    if (limit !== null && (!Number.isSafeInteger(limit) || limit < 0 || limit > 1000000))
       return res.status(400).json({ error: 'Vul een geldig licentietegoed in (0–1000000).' });
     if (!setLicenseLimit(db, id, limit))
       return res.status(409).json({ error: 'Het tegoed mag niet lager zijn dan toegewezen en gereserveerde licenties.' });
@@ -152,7 +152,7 @@ export function registerPcManagement(app, db, {
     if (organizationId === undefined) return;
     const result = db.transaction(() => {
       cleanup();
-      if (licenseUsage(db, organizationId).available < 1) return null;
+      if (licenseUsage(db, organizationId).available === 0) return null;
       const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       let code;
       do {
@@ -367,7 +367,7 @@ export function registerPcManagement(app, db, {
       const current = db.prepare('SELECT organization_id FROM pcs WHERE id=? AND deleted=0').get(id);
       if (!current) return false;
       const moved = organizationId !== current.organization_id;
-      if (moved && licenseUsage(db, organizationId).available < 1) return false;
+      if (moved && licenseUsage(db, organizationId).available === 0) return false;
       db.prepare('UPDATE pcs SET name=?,blocked=?,organization_id=? WHERE id=?').run(name, blocked, organizationId, id);
       if (blocked || moved) db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
       return true;
