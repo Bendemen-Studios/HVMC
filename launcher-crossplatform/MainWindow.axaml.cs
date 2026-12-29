@@ -19,6 +19,7 @@ public partial class MainWindow : Window
     private Process? _minecraftProcess;
     private bool _playing;
     private bool _updateApplying;
+    private bool _managedByAgent;
     private bool _blocked;
     private bool _contentUpdateFailed;
 
@@ -92,6 +93,8 @@ public partial class MainWindow : Window
             ? "Activeer eenmalig de licentie voor deze pc."
             : "Klaar om te spelen.");
 
+        // Native packages use the persistent agent, not a second in-app downloader.
+        _managedByAgent = BackgroundUpdateAgent.Start(_log);
         _ = InitializeStartupChecksAsync();
     }
 
@@ -118,7 +121,7 @@ public partial class MainWindow : Window
                 PlayButton.IsEnabled = true;
             }
 
-            if (ShouldCheckLauncherUpdate())
+            if (!_managedByAgent && ShouldCheckLauncherUpdate())
             {
                 await Task.Delay(TimeSpan.FromSeconds(5));
                 if (_playing || _blocked || !ShouldCheckLauncherUpdate())

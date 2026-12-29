@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'launcher/**'
+      - 'launcher-crossplatform/**'
+      - 'updater-agent-crossplatform/**'
+      - '.github/workflows/cross-platform-release.yml'
       - 'updater-agent/**'
       - 'installer/**'
       - 'HVMCUpdater.ps1'

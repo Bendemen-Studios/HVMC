@@ -3,231 +3,382 @@ using System.Net;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Xml.Linq;
 
 internal static class Program
 {
     private const string Api = "https://accounts.hvmc.nl/v1/launcher/releases/launcher/current";
     private const string Release = "https://github.com/Bendemen-Studios/HVMC/releases/download/";
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromMinutes(15) };
-    private static string Target = "";
-    private static string Root = "";
-    private static string LogFile = "";
+    private static string Target = "", Root = "", LogFile = "";
+    private static string? RestartAfterTag;
+    private sealed record Approved(Version Version, string Tag, string? PublishedAt, bool AllowDowngrade);
 
     private static async Task<int> Main(string[] args)
     {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return 2;
         try
         {
-            var install = Array.IndexOf(args, "--install");
-            var targetIndex = Array.IndexOf(args, "--target");
-            var versionIndex = Array.IndexOf(args, "--version");
-            if (targetIndex < 0 || targetIndex + 1 >= args.Length) return 2;
-            Target = Path.GetFullPath(args[targetIndex + 1]);
-            Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Bendemen", "HVMC", "UpdateAgent");
-            if (string.IsNullOrWhiteSpace(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)))
-                Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "Bendemen", "HVMC", "UpdateAgent");
+            if (args.Contains("--self-test")) return SelfTest();
+            var index = Array.IndexOf(args, "--target");
+            if (index < 0 || index + 1 >= args.Length) return 2;
+            Target = Installation.Canonical(args[index + 1]);
+            if (Target.Any(char.IsControl) || (OperatingSystem.IsMacOS() &&
+                 (!Target.EndsWith(".app", StringComparison.OrdinalIgnoreCase) || Target.StartsWith("/Volumes/", StringComparison.Ordinal)))) return 2;
+            Root = Installation.StateDirectory(Target);
             Directory.CreateDirectory(Root);
+            File.SetUnixFileMode(Root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             LogFile = Path.Combine(Root, "agent.log");
-
-            if (install >= 0)
+            if (args.Contains("--install"))
             {
-                if (versionIndex >= 0 && versionIndex + 1 < args.Length)
-                    await File.WriteAllTextAsync(Path.Combine(Root, "local-version.txt"), args[versionIndex + 1]);
-                InstallStartup(Target);
+                InstallStartup();
                 return 0;
             }
-
-            using var mutex = new Mutex(true, "Bendemen.HVMC.CrossPlatform.UpdateAgent", out var owns);
-            if (!owns) return 0;
+            using var singleton = TryLock("agent.lock");
+            if (singleton is null) return 0;
             Log("Agent gestart voor " + Target);
             while (true)
             {
                 try { await CheckAsync(); }
-                catch (Exception ex) { Log("Updatecontrole mislukt: " + ex); }
-                await Task.Delay(TimeSpan.FromMinutes(5));
+                catch (Exception ex) { Log("Updatecontrole mislukt: " + ex.Message); }
+                await Task.Delay(RestartAfterTag == null ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(10));
             }
         }
-        catch (Exception ex) { try { Log("Fatale fout: " + ex); } catch { } return 1; }
+        catch (Exception ex) { Log("Fatale fout: " + ex.Message); return 1; }
     }
 
-    private static void InstallStartup(string target)
+    private static FileStream? TryLock(string name)
+    {
+        try { return Installation.OpenLock(Root, name); }
+        catch (IOException) { return null; }
+    }
+
+    private static void InstallStartup()
     {
         var self = Environment.ProcessPath ?? throw new InvalidOperationException("Agentpad onbekend.");
-        var stable = Path.Combine(Root, OperatingSystem.IsWindows() ? "HVMC.UpdateAgent.exe" : "HVMC.UpdateAgent");
-        if (!Path.GetFullPath(self).Equals(Path.GetFullPath(stable), StringComparison.OrdinalIgnoreCase))
-            File.Copy(self, stable, true);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(stable, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-
-        if (OperatingSystem.IsWindows())
+        var stable = Path.Combine(Root, "HVMC.UpdateAgent");
+        bool changed = !File.Exists(stable) || !SameFile(self, stable);
+        if (changed)
         {
-            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            var quote = ((char)34).ToString();
-            key.SetValue("HVMC Update Agent", $"{quote}{stable}{quote} --target {quote}{target}{quote}");
+            var temp = stable + "." + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.Copy(self, temp);
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.Move(temp, stable, true);
+            }
+            finally { TryDelete(temp); }
         }
-        else if (OperatingSystem.IsMacOS())
+        var name = "nl.bendemen.hvmc.update-agent." + Path.GetFileName(Root);
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        try
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "LaunchAgents");
-            Directory.CreateDirectory(dir);
-            var plist = Path.Combine(dir, "nl.bendemen.hvmc.update-agent.plist");
-            var xml = $"""<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>nl.bendemen.hvmc.update-agent</string><key>ProgramArguments</key><array><string>{Xml(stable)}</string><string>--target</string><string>{Xml(target)}</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/></dict></plist>""";
-            File.WriteAllText(plist, xml);
-            Run("launchctl", "load", "-w", plist);
+            if (OperatingSystem.IsMacOS())
+            {
+                var dir = Path.Combine(home, "Library", "LaunchAgents");
+                Directory.CreateDirectory(dir);
+                var plist = Path.Combine(dir, name + ".plist");
+                var doc = new XDocument(new XDeclaration("1.0", "UTF-8", null),
+                    new XDocumentType("plist", "-//Apple//DTD PLIST 1.0//EN", "http://www.apple.com/DTDs/PropertyList-1.0.dtd", null),
+                    new XElement("plist", new XAttribute("version", "1.0"), new XElement("dict",
+                        new XElement("key", "Label"), new XElement("string", name),
+                        new XElement("key", "ProgramArguments"), new XElement("array", new XElement("string", stable), new XElement("string", "--target"), new XElement("string", Target)),
+                        new XElement("key", "RunAtLoad"), new XElement("true"), new XElement("key", "KeepAlive"), new XElement("true"))));
+                var oldPlist = Path.Combine(dir, "nl.bendemen.hvmc.update-agent.plist");
+                var existed = File.Exists(plist);
+                Installation.WriteAtomic(plist, doc.ToString());
+                var domain = "gui/" + RunCapture("/usr/bin/id", "-u").Trim();
+                if (File.Exists(oldPlist))
+                {
+                    Run(false, "/bin/launchctl", "bootout", domain, oldPlist);
+                    File.Delete(oldPlist);
+                }
+                if (existed && changed) Run(false, "/bin/launchctl", "bootout", domain, plist);
+                if (!Run(false, "/bin/launchctl", "print", domain + "/" + name))
+                    Run(true, "/bin/launchctl", "bootstrap", domain, plist);
+            }
+            else
+            {
+                var config = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
+                var dir = Path.Combine(string.IsNullOrEmpty(config) ? Path.Combine(home, ".config") : config, "systemd", "user");
+                Directory.CreateDirectory(dir);
+                var unit = name + ".service";
+                var data = "[Unit]\nDescription=HVMC update agent\nAfter=network-online.target\n[Service]\nExecStart=" +
+                    UnitArg(stable) + " --target " + UnitArg(Target) + "\nRestart=on-failure\nRestartSec=30\n[Install]\nWantedBy=default.target\n";
+                Installation.WriteAtomic(Path.Combine(dir, unit), data);
+                var oldUnit = Path.Combine(dir, "hvmc-update-agent.service");
+                if (File.Exists(oldUnit))
+                {
+                    Run(true, "systemctl", "--user", "disable", "--now", "hvmc-update-agent.service");
+                    File.Delete(oldUnit);
+                }
+                Run(true, "systemctl", "--user", "daemon-reload");
+                Run(true, "systemctl", "--user", "enable", "--now", unit);
+                if (changed) Run(true, "systemctl", "--user", "restart", unit);
+            }
+            Log("Automatisch starten bij aanmelden ingesteld.");
         }
-        else if (OperatingSystem.IsLinux())
+        catch (Exception ex)
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "systemd", "user");
-            Directory.CreateDirectory(dir);
-            var unit = Path.Combine(dir, "hvmc-update-agent.service");
-            var quote = ((char)34).ToString();
-            File.WriteAllText(unit, $"[Unit]{Environment.NewLine}Description=HVMC background update agent{Environment.NewLine}After=network-online.target{Environment.NewLine}{Environment.NewLine}[Service]{Environment.NewLine}ExecStart={quote}{stable}{quote} --target {quote}{target}{quote}{Environment.NewLine}Restart=always{Environment.NewLine}RestartSec=30{Environment.NewLine}{Environment.NewLine}[Install]{Environment.NewLine}WantedBy=default.target{Environment.NewLine}");
-            Run("systemctl", "--user", "daemon-reload");
-            Run("systemctl", "--user", "enable", "--now", "hvmc-update-agent.service");
+            // ChromeOS containers may lack a systemd user session. Keep updating
+            // during this login via a per-installation detached agent instead.
+            Log("Automatische registratie niet beschikbaar: " + ex.Message);
+            Start(stable, "--target", Target).Dispose();
         }
-        Log("Automatische start bij aanmelden ingesteld.");
     }
+
+    private static string UnitArg(string s)
+    {
+        if (s.Any(char.IsControl)) throw new InvalidDataException("Ongeldig pad.");
+        return "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("%", "%%").Replace("$", "$$") + "\"";
+    }
+    private static bool SameFile(string a, string b)
+    {
+        if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
+        using var first = File.OpenRead(a);
+        using var second = File.OpenRead(b);
+        return SHA256.HashData(first).SequenceEqual(SHA256.HashData(second));
+    }
+    private static async Task<Approved?> Selected()
+    {
+        using var response = await Http.GetAsync(Api + "?check=" + Guid.NewGuid().ToString("N"));
+        if (!response.IsSuccessStatusCode) return null;
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var root = doc.RootElement;
+        var version = Installation.ParseVersion(root.GetProperty("version").GetString());
+        var tag = root.GetProperty("sourceRef").GetString();
+        if (version == null || version < new Version(3,81) || tag != "v" + version.ToString(2)) return null;
+        return new(version, tag, root.TryGetProperty("publishedAt", out var date) ? date.GetString() : null,
+            root.TryGetProperty("allowDowngrade", out var flag) && flag.ValueKind == JsonValueKind.True);
+    }
+    private static bool Allowed(Version local, Approved approved) =>
+        approved.Version > local || (approved.Version < local && approved.AllowDowngrade);
 
     private static async Task CheckAsync()
     {
-        if (!(File.Exists(Target) || (OperatingSystem.IsMacOS() && Directory.Exists(Target)))) { Log("Doelbestand bestaat niet: " + Target); return; }
-        using var response = await Http.GetAsync(Api);
-        if (!response.IsSuccessStatusCode) { Log($"Release API HTTP {(int)response.StatusCode}"); return; }
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var root = json.RootElement;
-        var versionText = root.GetProperty("version").GetString() ?? "";
-        var tag = root.GetProperty("sourceRef").GetString() ?? "";
-        if (!Version.TryParse(versionText, out var remote) || tag != $"v{remote.Major}.{remote.Minor}")
-        { Log("Ongeldige goedgekeurde release."); return; }
-
-        var local = GetLocalVersion();
-        var versionComparison = CompareReleaseVersion(remote, local);
-        if (versionComparison == 0) return;
-        if (versionComparison < 0)
-            Log($"Door beheerder geselecteerde downgrade: v{local} -> v{remote}.");
-
-        var asset = GetAsset();
-        var staged = Path.Combine(Root, "HVMC.pending" + Path.GetExtension(asset));
-        var marker = staged + ".version";
-        if (!File.Exists(staged) || !File.Exists(marker) ||
-            (await File.ReadAllTextAsync(marker)).Trim() != remote.ToString(2))
+        if (!File.Exists(Target) && !Directory.Exists(Target))
         {
+            // Recover a macOS swap interrupted between the two directory moves.
+            if (OperatingSystem.IsMacOS() && Directory.Exists(Target + ".previous"))
+            {
+                using var recovery = TryLock("launcher.lock");
+                if (recovery != null && !Directory.Exists(Target) && !IsRunning())
+                    Directory.Move(Target + ".previous", Target);
+            }
+            return;
+        }
+        var local = Installation.ReadVersion(Target, Root);
+        if (local == null) { Log("Onbekende geïnstalleerde versie. Start de launcher eenmaal."); return; }
+        var approved = await Selected();
+        if (approved == null || !Allowed(local, approved)) { RestartAfterTag = null; return; }
+        if (RestartAfterTag != approved.Tag) RestartAfterTag = null;
+        if (IsRunning()) RestartAfterTag = approved.Tag;
+        var asset = Asset();
+        var staged = Path.Combine(Root, approved.Tag + "-" + asset);
+        var retry = staged + ".retry";
+        var partial = staged + ".part";
+        var applied = staged + ".applied";
+        var selectionKey = approved.Tag + "|" + approved.PublishedAt;
+        // An incorrectly labelled package must not create another download loop
+        // if the newly started launcher reports a different embedded version.
+        if (File.Exists(applied) && File.ReadAllText(applied) == selectionKey && DateTime.UtcNow - File.GetLastWriteTimeUtc(applied) < TimeSpan.FromHours(6))
+        {
+            RestartAfterTag = null;
+            Log("Herhaalde installatie van dezelfde release uitgesteld.");
+            return;
+        }
+        // Require an official checksum before downloading. A missing platform
+        // asset is normal while the platform-specific build is still running.
+        var expected = await Checksum(approved.Tag, asset);
+        if (expected == null) { RestartAfterTag = null; return; }
+        if (!File.Exists(staged) || !await Verified(staged, expected))
+        {
+            if (File.Exists(retry) && DateTime.UtcNow - File.GetLastWriteTimeUtc(retry) < TimeSpan.FromMinutes(30)) return;
+            Installation.WriteAtomic(retry, approved.Tag);
+            TryDelete(staged); TryDelete(partial);
+            try
+            {
+                using var response = await Http.GetAsync(Release + approved.Tag + "/" + asset, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+                await using (var input = await response.Content.ReadAsStreamAsync(timeout.Token))
+                await using (var output = File.Create(partial)) await input.CopyToAsync(output, timeout.Token);
+                if (!await Verified(partial, expected)) throw new InvalidDataException("SHA-256-controle mislukt.");
+                File.Move(partial, staged, true);
+                TryDelete(retry);
+            }
+            finally { TryDelete(partial); }
+        }
+        if (IsRunning()) { RestartAfterTag = approved.Tag; return; }
+        // Hold the same lock as the launcher for the whole swap.
+        using (var guard = TryLock("launcher.lock"))
+        {
+            if (guard == null || IsRunning() || Installation.ReadVersion(Target, Root) != local) return;
+            if (await Selected() != approved || !await Verified(staged, expected) || IsRunning()) return;
+            Apply(staged, approved.Version);
+            Installation.WriteAtomic(applied, selectionKey);
             TryDelete(staged);
-            var url = $"{Release}{tag}/{asset}";
-            Log($"Download {local} -> {remote}: {asset}");
-            using var download = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
-            if (download.StatusCode == HttpStatusCode.NotFound) { Log("Release asset ontbreekt: " + asset); return; }
-            download.EnsureSuccessStatusCode();
-            await using (var input = await download.Content.ReadAsStreamAsync())
-            await using (var output = File.Create(staged)) await input.CopyToAsync(output);
-            if (new FileInfo(staged).Length < 1_000_000) throw new InvalidDataException("Releasebestand te klein.");
-            await VerifyChecksum(tag, asset, staged);
-            await File.WriteAllTextAsync(marker, remote.ToString(2));
-            Log($"Versie {remote} gedownload en SHA256 gecontroleerd.");
         }
-        if (IsRunning()) { Log("Launcher actief; update wacht tot afsluiten."); return; }
-        Apply(staged, asset, remote);
-    }
-
-    private static int CompareReleaseVersion(Version left, Version right)
-    {
-        // Release channels use major.minor versions; ignore file/build metadata.
-        var major = left.Major.CompareTo(right.Major);
-        return major != 0 ? major : left.Minor.CompareTo(right.Minor);
-    }
-
-    private static Version GetLocalVersion()
-    {
-        if (OperatingSystem.IsWindows())
+        var restart = RestartAfterTag == approved.Tag;
+        RestartAfterTag = null;
+        Log("Update toegepast: " + approved.Tag);
+        if (restart && !IsRunning())
         {
-            var v = FileVersionInfo.GetVersionInfo(Target).FileVersion;
-            if (Version.TryParse(v, out var parsed)) return parsed;
+            if (OperatingSystem.IsMacOS()) Start("/usr/bin/open", Target).Dispose();
+            else Start(Target).Dispose();
         }
-        var marker = Path.Combine(Root, "local-version.txt");
-        if (File.Exists(marker) && Version.TryParse(File.ReadAllText(marker).Trim(), out var version)) return version;
-        return new Version(0, 0);
     }
-
-    private static string GetAsset()
+    private static string Asset() => OperatingSystem.IsMacOS()
+        ? RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "HVMC-macos-apple-silicon.zip" : "HVMC-macos-intel.zip"
+        : RuntimeInformation.ProcessArchitecture == Architecture.X64 ? "HVMC-linux-x86_64.AppImage" : throw new PlatformNotSupportedException("Linux x64 vereist.");
+    private static async Task<string?> Checksum(string tag, string asset)
     {
-        if (OperatingSystem.IsMacOS())
-            return RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "HVMC-macos-apple-silicon.zip" : "HVMC-macos-intel.zip";
-        if (OperatingSystem.IsLinux())
-            return RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "HVMC-linux-arm64.AppImage" : "HVMC-linux-x86_64.AppImage";
-        throw new PlatformNotSupportedException("Dit agentpakket is bedoeld voor macOS en Linux.");
+        foreach (var manifest in new[] { asset + ".sha256", "HVMC-SHA256SUMS.txt" })
+        {
+            using var response = await Http.GetAsync(Release + tag + "/" + manifest);
+            if (response.StatusCode == HttpStatusCode.NotFound) continue;
+            response.EnsureSuccessStatusCode();
+            var value = ParseChecksum(await response.Content.ReadAsStringAsync(), asset);
+            if (value != null) return value;
+        }
+        return null;
     }
-
-    private static async Task VerifyChecksum(string tag, string asset, string file)
+    private static string? ParseChecksum(string input, string asset) => input.Split('\n')
+        .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        .FirstOrDefault(parts => parts.Length == 2 && parts[0].Length == 64 && parts[0].All(Uri.IsHexDigit) && parts[1].TrimStart('*') == asset)?[0];
+    private static async Task<bool> Verified(string path, string checksum)
     {
-        using var response = await Http.GetAsync($"{Release}{tag}/HVMC-SHA256SUMS.txt");
-        response.EnsureSuccessStatusCode();
-        var lines = await response.Content.ReadAsStringAsync();
-        var row = lines.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(x => x.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
-            .FirstOrDefault(x => x.Length >= 2 && x[^1].TrimStart('*') == asset);
-        if (row is null || row[0].Length != 64) throw new InvalidDataException("SHA256 ontbreekt voor " + asset);
-        await using var stream = File.OpenRead(file);
-        var actual = Convert.ToHexString(await SHA256.HashDataAsync(stream));
-        if (!actual.Equals(row[0], StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("SHA256-controle mislukt.");
+        if (!File.Exists(path) || new FileInfo(path).Length < 1_000_000) return false;
+        await using var stream = File.OpenRead(path);
+        return Convert.ToHexString(await SHA256.HashDataAsync(stream)).Equals(checksum, StringComparison.OrdinalIgnoreCase);
     }
-
     private static bool IsRunning()
     {
-        var name = "HVMC";
-        foreach (var p in Process.GetProcessesByName(name))
+        // AppImage execution paths are inside a private mount, so check the
+        // process name as well as the per-installation lock. Fail safe if unsure.
+        foreach (var process in Process.GetProcessesByName("HVMC"))
         {
-            using (p)
+            using (process)
             {
-                try {
-                    var runningPath = Path.GetFullPath(p.MainModule!.FileName!);
-                    if (runningPath.Equals(Target, StringComparison.OrdinalIgnoreCase)) return true;
-                    if (OperatingSystem.IsLinux() || (OperatingSystem.IsMacOS() && runningPath.StartsWith(Path.Combine(Target, "Contents", "MacOS") + Path.DirectorySeparatorChar, StringComparison.Ordinal))) return true;
+                try
+                {
+                    if (OperatingSystem.IsLinux()) return true;
+                    if ((process.MainModule?.FileName ?? "").StartsWith(Target + "/Contents/MacOS/", StringComparison.Ordinal)) return true;
                 }
                 catch { return true; }
             }
         }
         return false;
     }
-
-
-    private static void Apply(string staged, string asset, Version version)
+    private static void Apply(string staged, Version version)
     {
+        var parent = Path.GetDirectoryName(Target)!;
+        var swap = Path.Combine(parent, ".hvmc-update-" + Guid.NewGuid().ToString("N"));
         if (OperatingSystem.IsLinux())
         {
-            var swap = Target + ".new";
-            File.Copy(staged, swap, true);
-            File.Move(swap, Target, true);
-            File.SetUnixFileMode(Target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var backup = Target + ".previous";
+            try
+            {
+                File.Copy(staged, swap);
+                using (var stream = File.OpenRead(swap))
+                {
+                    var header = new byte[11];
+                    stream.ReadExactly(header);
+                    if (header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F' ||
+                        header[8] != 'A' || header[9] != 'I' || header[10] != 2) throw new InvalidDataException("Ongeldige AppImage.");
+                }
+                File.SetUnixFileMode(swap, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                File.Copy(Target, backup, true);
+                File.Move(swap, Target, true);
+                try { Installation.RecordVersion(Target, Root, version); }
+                catch { File.Move(backup, Target, true); throw; }
+                TryDelete(backup);
+            }
+            finally { TryDelete(swap); }
         }
         else
         {
-            var app = Target;
-            var extract = Path.Combine(Root, "macos-update");
-            if (Directory.Exists(extract)) Directory.Delete(extract, true);
-            Directory.CreateDirectory(extract);
-            Run("unzip", "-q", staged, "-d", extract);
-            var replacement = Directory.GetDirectories(extract, "*.app", SearchOption.AllDirectories).FirstOrDefault()
-                ?? throw new InvalidDataException("Geen .app in macOS update.");
-            var backup = app + ".previous";
-            if (Directory.Exists(backup)) Directory.Delete(backup, true);
-            Directory.Move(app, backup);
-            try { Directory.Move(replacement, app); Directory.Delete(backup, true); }
-            catch { if (!Directory.Exists(app)) Directory.Move(backup, app); throw; }
+            Directory.CreateDirectory(swap);
+            var backup = Target + ".previous";
+            try
+            {
+                Run(true, "/usr/bin/ditto", "-x", "-k", staged, swap);
+                var apps = Directory.GetDirectories(swap, "*.app", SearchOption.TopDirectoryOnly);
+                if (apps.Length != 1 || Installation.BundleVersion(apps[0]) != version ||
+                    !File.Exists(Path.Combine(apps[0], "Contents", "MacOS", "HVMC")))
+                    throw new InvalidDataException("Ongeldig macOS-pakket of versienummer.");
+                if (Directory.Exists(backup)) throw new IOException("Vorige herstelkopie bestaat nog: " + backup);
+                Directory.Move(Target, backup);
+                try { Directory.Move(apps[0], Target); }
+                catch { Directory.Move(backup, Target); throw; }
+                try { Directory.Delete(backup, true); } catch { Log("Herstelkopie behouden: " + backup); }
+            }
+            finally { try { Directory.Delete(swap, true); } catch { } }
         }
-        TryDelete(staged); TryDelete(staged + ".version");
-        File.WriteAllText(Path.Combine(Root, "local-version.txt"), version.ToString(2));
-        Log($"Update naar {version} toegepast. Start HVMC opnieuw.");
     }
-
-    private static void Run(string file, params string[] args)
+    private static Process Start(string file, params string[] args)
     {
-        var p = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var arg in args) p.ArgumentList.Add(arg);
-        using var process = Process.Start(p) ?? throw new InvalidOperationException(file + " kon niet starten.");
-        process.WaitForExit();
-        if (process.ExitCode != 0) throw new InvalidOperationException(file + " gaf exitcode " + process.ExitCode);
+        var info = new ProcessStartInfo(file) { UseShellExecute = false, CreateNoWindow = true };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        // Do not leak stale AppImage mount variables into new installations.
+        info.Environment.Remove("APPIMAGE"); info.Environment.Remove("APPDIR");
+        return Process.Start(info) ?? throw new InvalidOperationException(file + " kon niet starten.");
     }
-
-    private static string Xml(string s) => s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
-    private static void TryDelete(string p) { try { if (File.Exists(p)) File.Delete(p); } catch { } }
-    private static void Log(string s) { try { File.AppendAllText(LogFile, $"[{DateTime.Now:O}] {s}{Environment.NewLine}"); } catch { } }
+    private static bool Run(bool required, string file, params string[] args)
+    {
+        using var process = Start(file, args);
+        if (!process.WaitForExit(30000)) { process.Kill(); throw new TimeoutException(file); }
+        if (required && process.ExitCode != 0) throw new InvalidOperationException(file + " gaf exitcode " + process.ExitCode);
+        return process.ExitCode == 0;
+    }
+    private static string RunCapture(string file, params string[] args)
+    {
+        var info = new ProcessStartInfo(file) { UseShellExecute = false, RedirectStandardOutput = true };
+        foreach (var arg in args) info.ArgumentList.Add(arg);
+        using var p = Process.Start(info) ?? throw new InvalidOperationException(file);
+        var result = p.StandardOutput.ReadToEnd();
+        if (!p.WaitForExit(5000) || p.ExitCode != 0) throw new InvalidOperationException(file);
+        return result;
+    }
+    private static void TryDelete(string path) { try { File.Delete(path); } catch { } }
+    private static void Log(string text)
+    {
+        try
+        {
+            if (File.Exists(LogFile) && new FileInfo(LogFile).Length > 2_000_000) File.Move(LogFile, LogFile + ".old", true);
+            File.AppendAllText(LogFile, $"[{DateTime.UtcNow:O}] {text}\n");
+        }
+        catch { }
+    }
+    private static int SelfTest()
+    {
+        var current = new Version(3, 100);
+        if (Allowed(current, new(new Version(3,99),"v3.99",null,false)) ||
+            !Allowed(current, new(new Version(3,99),"v3.99",null,true)) ||
+            Allowed(current, new(current,"v3.100",null,true)) ||
+            !Allowed(current, new(new Version(3,101),"v3.101",null,false))) return 1;
+        var hash = new string('a',64);
+        if (ParseChecksum(hash+"  HVMC.AppImage","HVMC.AppImage") != hash ||
+            ParseChecksum(hash+"  wrong","HVMC.AppImage") != null) return 1;
+        var directory = Path.Combine(Path.GetTempPath(), "hvmc-agent-test-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var target = Path.Combine(directory, "test.AppImage");
+            File.WriteAllText(target, "test executable");
+            if (OperatingSystem.IsLinux())
+            {
+                Installation.RecordVersion(target, directory, current);
+                if (Installation.ReadVersion(target, directory) != current) return 1;
+                File.AppendAllText(target, "new");
+                if (Installation.ReadVersion(target, directory) != null) return 1;
+            }
+            using var guard = Installation.OpenLock(directory, "launcher.lock");
+            try { using var other = Installation.OpenLock(directory, "launcher.lock"); return 1; }
+            catch (IOException) { }
+        }
+        finally { Directory.Delete(directory, true); }
+        Console.WriteLine("Cross-platform update agent self-test passed.");
+        return 0;
+    }
 }

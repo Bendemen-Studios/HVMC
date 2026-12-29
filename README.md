@@ -160,3 +160,12 @@ bootstrap reads the native executable's file version, rather than trying to read
 .NET assembly metadata from the single-file apphost. The setup stops both the
 old updater and launcher before installing; it no longer schedules a stale
 launcher replacement at Windows reboot.
+
+
+### Cross-platform achtergrond-updates
+
+De officiële Linux x86_64 AppImage en macOS Intel/Apple Silicon app bevatten de native HVMC Update Agent. Start de nieuwe launcher één keer om de agent per gebruiker en installatie te registreren. Linux gebruikt een systemd-user service als die beschikbaar is; macOS een LaunchAgent. Zonder werkende user-service start de agent als achtergrondproces tijdens de huidige aanmelding. Geen root of sudo vereist. Installeer op macOS de app in een schrijfbare map (niet vanuit de DMG).
+
+De agent volgt uitsluitend de centraal geselecteerde versie op accounts.hvmc.nl. Een downgrade vereist expliciete toestemming. Het pakket wordt gecontroleerd via de platformgebonden SHA-256-checksum; releases zonder checksum worden niet automatisch geïnstalleerd. Zodra de launcher gesloten is, wordt het pakket vervangen met herstelkopie; als de update tijdens gebruik werd aangeboden, start HVMC opnieuw. Licenties, client-ID, taal en Minecraft-bestanden blijven buiten het updatepakket.
+
+De agent is niet bedoeld voor Android-APK's; ChromeOS gebruikt de Linux-versie in de x86_64 Linux-omgeving. Windows behoudt de bestaande Windows Update Agent.

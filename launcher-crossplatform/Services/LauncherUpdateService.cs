@@ -206,11 +206,20 @@ public sealed class LauncherUpdateService
     private async Task VerifyReleaseChecksumAsync(
         string tag, string asset, string filePath, CancellationToken ct)
     {
-        var checksumUrl = $"https://github.com/{Repo}/releases/download/{tag}/HVMC-SHA256SUMS.txt";
-        using var response = await _http.GetAsync(checksumUrl, ct);
-        response.EnsureSuccessStatusCode();
-
-        var lines = await response.Content.ReadAsStringAsync(ct);
+        var baseUrl = $"https://github.com/{Repo}/releases/download/{tag}/";
+        using var response = await _http.GetAsync(baseUrl + asset + ".sha256", ct);
+        string lines;
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            using var legacy = await _http.GetAsync(baseUrl + "HVMC-SHA256SUMS.txt", ct);
+            legacy.EnsureSuccessStatusCode();
+            lines = await legacy.Content.ReadAsStringAsync(ct);
+        }
+        else
+        {
+            response.EnsureSuccessStatusCode();
+            lines = await response.Content.ReadAsStringAsync(ct);
+        }
         var expected = lines.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(line => line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .FirstOrDefault(parts => parts.Length >= 2 &&
