@@ -157,7 +157,6 @@ public partial class MainWindow : Window
             using var doc = JsonDocument.Parse(File.ReadAllText(path));
             var status = doc.RootElement;
             var state = status.GetProperty("state").GetString();
-            var installed = status.GetProperty("installedVersion").GetString() ?? "-";
             var approved = status.GetProperty("approvedVersion").GetString() ?? "-";
             var label = state switch
             {
@@ -175,7 +174,15 @@ public partial class MainWindow : Window
             };
             if (DateTimeOffset.UtcNow - status.GetProperty("updatedAt").GetDateTimeOffset() > TimeSpan.FromMinutes(15))
                 label = L("Laatste status verouderd", "Last status is stale");
-            UpdaterStatusText.Text = $"{L("Geïnstalleerd", "Installed")}: {installed} · {L("Goedgekeurd", "Approved")}: {approved} · {label}";
+            // The running launcher's version is already shown in VersionText.
+            // Only display the approved release if its major/minor differs.
+            var differentRelease = Version.TryParse(approved, out var approvedRelease) &&
+                (!Version.TryParse(App.AppVersion, out var runningRelease) ||
+                 approvedRelease.Major != runningRelease.Major ||
+                 approvedRelease.Minor != runningRelease.Minor);
+            UpdaterStatusText.Text = differentRelease
+                ? $"{L("Goedgekeurd", "Approved")}: v{approvedRelease!.Major}.{approvedRelease.Minor} · {label}"
+                : label;
             // Only close an idle, authorized homepage for the exact freshly
             // approved, staged release. The agent reconfirms it before replacing
             // the executable and restarts the launcher; never interrupt gameplay.
@@ -1353,7 +1360,11 @@ public partial class MainWindow : Window
                 return;
             }
 
-            var channelText = string.IsNullOrWhiteSpace(channel) ? "" : $" [{channel}]";
+            // A numeric content folder often has the same name as Minecraft.
+            // Preserve a distinct channel (e.g. experimental), not a duplicate.
+            var channelText = string.IsNullOrWhiteSpace(channel) ||
+                string.Equals(channel.Trim(), minecraftVersion.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? "" : $" [{channel}]";
             var packText = string.IsNullOrWhiteSpace(installedVersion)
                 ? $"Minecraft {minecraftVersion}"
                 : $"Modpack {installedVersion} · Minecraft {minecraftVersion}";
