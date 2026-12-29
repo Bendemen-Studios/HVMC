@@ -65,6 +65,7 @@ internal static class LauncherLanguage
         ["Vrij Minecraft-account zoeken..."] = "Finding an available Minecraft account...",
         ["Minecraft starten..."] = "Starting Minecraft...",
         ["Minecraft draait."] = "Minecraft is running.",
+        ["Minecraft is gestopt. Start opnieuw om een account te lenen."] = "Minecraft has stopped. Play again to borrow an account.",
         ["Minecraft is gestopt of kon niet starten."] = "Minecraft has stopped or could not start.",
         ["Minecraft starten mislukt"] = "Minecraft failed to start",
         ["Vorige Minecraft-sessie wordt afgesloten..."] = "Closing the previous Minecraft session...",

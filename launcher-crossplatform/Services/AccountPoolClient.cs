@@ -10,8 +10,13 @@ public sealed class DeviceBlockedException : Exception
     public DeviceBlockedException() : base("Deze pc is geblokkeerd.") { }
 }
 
+public sealed class LeaseEndedException : Exception
+{
+    public LeaseEndedException() : base("Minecraft-sessie is niet meer actief.") { }
+}
+
 public sealed record PcRegistrationResponse(string DeviceToken);
-public sealed record LeaseResponse(string LeaseId, string Username, string MinecraftAccessToken, string Uuid, string? Xuid, string AccountName);
+public sealed record LeaseResponse(string LeaseId, string Username, string MinecraftAccessToken, string Uuid, string? Xuid, string AccountName, int? LeaseTtlSeconds = null);
 
 public sealed class AccountPoolClient : IDisposable
 {
@@ -21,7 +26,13 @@ public sealed class AccountPoolClient : IDisposable
     private CancellationTokenSource? _pcHeartbeatCts;
     private CancellationTokenSource? _leaseHeartbeatCts;
 
+    private readonly object _leaseState = new();
+    private DateTimeOffset _leaseDeadline;
+    private long _leaseMonotonicDeadline;
+    private bool _leaseEnded;
+
     public event Action? DeviceBlocked;
+    public event Action<string>? LeaseEnded;
 
     public string ClientId { get; }
     public string? DeviceToken { get; private set; }
@@ -186,8 +197,7 @@ public sealed class AccountPoolClient : IDisposable
                 }
                 catch (JsonException ex)
                 {
-                    var preview = body.Length > 500 ? body[..500] + "..." : body;
-                    throw new InvalidOperationException($"Ongeldige JSON van de accountserver. Response: {preview}", ex);
+                    throw new InvalidOperationException("Ongeldige JSON van de accountserver.", ex);
                 }
 
                 if (lease is null)
@@ -198,7 +208,12 @@ public sealed class AccountPoolClient : IDisposable
                     || string.IsNullOrWhiteSpace(lease.MinecraftAccessToken))
                     throw new InvalidOperationException("De accountserver gaf onvolledige accountgegevens terug.");
 
-                LeaseId = lease.LeaseId;
+                lock (_leaseState)
+                {
+                    LeaseId = lease.LeaseId;
+                    _leaseEnded = false;
+                    SetLeaseDeadline(DateTimeOffset.UtcNow, Environment.TickCount64, lease.LeaseTtlSeconds);
+                }
                 return lease;
             }
             catch (DeviceBlockedException) { throw; }
@@ -218,6 +233,33 @@ public sealed class AccountPoolClient : IDisposable
             last);
     }
 
+    private void SetLeaseDeadline(DateTimeOffset started, long monotonicStarted, int? ttl)
+    {
+        var seconds = Math.Clamp(ttl ?? 15, 15, 60) - 2;
+        _leaseDeadline = started.AddSeconds(seconds);
+        _leaseMonotonicDeadline = monotonicStarted + seconds * 1000L;
+    }
+
+    private bool DeadlineValid() =>
+        DateTimeOffset.UtcNow < _leaseDeadline && Environment.TickCount64 < _leaseMonotonicDeadline;
+
+    public bool IsLeaseActive(string leaseId)
+    {
+        lock (_leaseState)
+            return LeaseId == leaseId && !_leaseEnded && DeadlineValid();
+    }
+
+    private bool EndLease(string leaseId, CancellationToken ct)
+    {
+        lock (_leaseState)
+        {
+            if (ct.IsCancellationRequested || LeaseId != leaseId || _leaseEnded) return false;
+            _leaseEnded = true;
+        }
+        LeaseEnded?.Invoke(leaseId);
+        return true;
+    }
+
     public void StartLeaseHeartbeat()
     {
         if (string.IsNullOrWhiteSpace(LeaseId) || string.IsNullOrWhiteSpace(DeviceToken))
@@ -225,30 +267,53 @@ public sealed class AccountPoolClient : IDisposable
 
         _leaseHeartbeatCts?.Cancel();
         _leaseHeartbeatCts = new CancellationTokenSource();
-        _ = LeaseHeartbeatLoopAsync(LeaseId, _leaseHeartbeatCts.Token);
+        var leaseId = LeaseId;
+        var ct = _leaseHeartbeatCts.Token;
+        _ = Task.Run(() => LeaseHeartbeatLoopAsync(leaseId, ct));
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    await Task.Delay(500, ct);
+                    if (!IsLeaseActive(leaseId))
+                    {
+                        EndLease(leaseId, ct);
+                        break;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
     }
 
     private async Task LeaseHeartbeatLoopAsync(string leaseId, CancellationToken ct)
     {
-        while (!ct.IsCancellationRequested)
+        while (!ct.IsCancellationRequested && IsLeaseActive(leaseId))
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(5), ct);
-                if (ct.IsCancellationRequested) break;
                 await SendLeaseHeartbeatAsync(leaseId, ct);
             }
-            catch (OperationCanceledException) { break; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
             catch (DeviceBlockedException)
             {
-                _log.Error("Lease heartbeat meldt dat deze pc is geblokkeerd.");
-                DeviceBlocked?.Invoke();
+                if (EndLease(leaseId, ct))
+                    DeviceBlocked?.Invoke();
+                break;
+            }
+            catch (LeaseEndedException)
+            {
+                EndLease(leaseId, ct);
                 break;
             }
             catch (Exception ex)
             {
                 _log.Error($"Lease heartbeat mislukt: {ex.Message}");
             }
+            try { await Task.Delay(TimeSpan.FromSeconds(4), ct); }
+            catch (OperationCanceledException) { break; }
         }
     }
 
@@ -258,14 +323,56 @@ public sealed class AccountPoolClient : IDisposable
         AddDeviceHeaders(request);
         request.Content = JsonContent.Create(new { clientId = ClientId, leaseId });
 
+        var started = DateTimeOffset.UtcNow;
+        var monotonicStarted = Environment.TickCount64;
         using var response = await _http.SendAsync(request, ct);
         var json = await response.Content.ReadAsStringAsync(ct);
 
+        // Older servers also report blocked:true for an expired Minecraft lease.
+        if (IsLeaseEnded(json))
+            throw new LeaseEndedException();
         if (response.StatusCode == System.Net.HttpStatusCode.Forbidden && IsBlocked(json))
             throw new DeviceBlockedException();
-
+        if (response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.Unauthorized)
+            throw new LeaseEndedException();
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException(GetError(json));
+
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+            throw new InvalidOperationException("Ongeldige lease-heartbeat.");
+        int? ttl = doc.RootElement.TryGetProperty("leaseTtlSeconds", out var value)
+            && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var seconds) ? seconds : null;
+        lock (_leaseState)
+        {
+            if (!ct.IsCancellationRequested && LeaseId == leaseId && !_leaseEnded && DeadlineValid())
+                SetLeaseDeadline(started, monotonicStarted, ttl);
+        }
+    }
+
+    private static bool IsLeaseEnded(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            return (root.TryGetProperty("leaseEnded", out var ended) && ended.ValueKind == JsonValueKind.True)
+                || (root.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
+                    && error.GetString() == "Minecraft-sessie is niet meer actief.");
+        }
+        catch (JsonException) { return false; }
+    }
+
+    // If the process could not be stopped, do not immediately re-lend its account.
+    // Stop extending the lease and let the server expiry handle recovery.
+    public void AbandonLease()
+    {
+        lock (_leaseState)
+        {
+            LeaseId = null;
+            _leaseEnded = true;
+            _leaseHeartbeatCts?.Cancel();
+        }
     }
 
     public async Task ReleaseLeaseAsync()
@@ -274,8 +381,12 @@ public sealed class AccountPoolClient : IDisposable
         if (string.IsNullOrWhiteSpace(lease) || string.IsNullOrWhiteSpace(DeviceToken))
             return;
 
-        LeaseId = null;
-        _leaseHeartbeatCts?.Cancel();
+        lock (_leaseState)
+        {
+            LeaseId = null;
+            _leaseEnded = true;
+            _leaseHeartbeatCts?.Cancel();
+        }
 
         for (var attempt = 1; attempt <= 3; attempt++)
         {
@@ -286,7 +397,7 @@ public sealed class AccountPoolClient : IDisposable
                 request.Content = JsonContent.Create(new { clientId = ClientId, leaseId = lease });
 
                 using var response = await _http.SendAsync(request);
-                if (response.IsSuccessStatusCode)
+                if (response.IsSuccessStatusCode || response.StatusCode == System.Net.HttpStatusCode.NotFound)
                     return;
 
                 if (attempt == 3)
@@ -386,16 +497,12 @@ public sealed class AccountPoolClient : IDisposable
     {
         if (string.IsNullOrWhiteSpace(json)) return false;
 
-        if (json.Contains("blocked", StringComparison.OrdinalIgnoreCase)
-            || json.Contains("geblokkeerd", StringComparison.OrdinalIgnoreCase)
-            || json.Contains("device_blocked", StringComparison.OrdinalIgnoreCase)
-            || json.Contains("deviceBlocked", StringComparison.OrdinalIgnoreCase))
-            return true;
-
         try
         {
             using var document = JsonDocument.Parse(json);
-            return ContainsBlockedValue(document.RootElement);
+            return ContainsBlockedValue(document.RootElement)
+                || (document.RootElement.TryGetProperty("licenseRevoked", out var revoked)
+                    && revoked.ValueKind == JsonValueKind.True);
         }
         catch (JsonException)
         {

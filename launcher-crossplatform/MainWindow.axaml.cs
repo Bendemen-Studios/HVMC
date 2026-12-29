@@ -65,6 +65,18 @@ public partial class MainWindow : Window
         HvmcPaths.Ensure();
 
         _accounts = new AccountPoolClient(_http, _log);
+        _accounts.LeaseEnded += leaseId => Dispatcher.UIThread.Post(() =>
+        {
+            if (_accounts.LeaseId != leaseId) return;
+            try
+            {
+                if (_minecraftProcess is { } process && !process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException) { }
+            catch (Exception ex) { _log.Error($"Minecraft stoppen mislukt: {ex.Message}"); }
+            SetStatus("Minecraft is gestopt. Start opnieuw om een account te lenen.");
+        });
         _accounts.DeviceBlocked += () => Dispatcher.UIThread.Post(async () => await BlockDeviceAsync());
         _content = new ContentSyncService(_http, _log);
         _minecraft = new MinecraftService(_http, _log);
@@ -221,7 +233,7 @@ public partial class MainWindow : Window
 
         try
         {
-            await StopMinecraftAsync();
+            if (!await StopMinecraftAsync()) throw new InvalidOperationException("Vorige Minecraft-sessie wordt afgesloten...");
 
             if (!await _accounts.EnsureAuthorizedAsync())
             {
@@ -247,6 +259,7 @@ public partial class MainWindow : Window
 
             try
             {
+                _accounts.StartLeaseHeartbeat();
                 SetStatus($"{lease.AccountName} geselecteerd.");
 
                 var screen = Screens.Primary;
@@ -261,6 +274,7 @@ public partial class MainWindow : Window
                     width,
                     height);
 
+                if (!_accounts.IsLeaseActive(lease.LeaseId)) throw new LeaseEndedException();
                 AttachMinecraftLogging(_minecraftProcess);
                 _minecraftProcess.Start();
                 _minecraftProcess.BeginOutputReadLine();
@@ -270,7 +284,6 @@ public partial class MainWindow : Window
                 // so users cannot mistake an active session for another launch action.
                 PlayButton.IsEnabled = false;
                 SetPlayLabel("MINECRAFT DRAAIT");
-                _accounts.StartLeaseHeartbeat();
                 SetStatus("Minecraft draait.");
 
                 await _minecraftProcess.WaitForExitAsync();
@@ -278,18 +291,25 @@ public partial class MainWindow : Window
 
                 await WaitForMinecraftShutdownAsync(_minecraftProcess);
 
+                if (!_accounts.IsLeaseActive(lease.LeaseId)) throw new LeaseEndedException();
+
                 if (exitCode != 0)
                     throw new InvalidOperationException(
                         $"Minecraft is direct afgesloten (exitcode {exitCode}). Bekijk het logbestand: {HvmcPaths.MinecraftLog}");
             }
             finally
             {
-                await _accounts.ReleaseLeaseAsync();
+                if (await StopMinecraftAsync()) await _accounts.ReleaseLeaseAsync();
+                else _accounts.AbandonLease();
             }
         }
         catch (DeviceBlockedException)
         {
             await BlockDeviceAsync();
+        }
+        catch (LeaseEndedException)
+        {
+            SetStatus("Minecraft is gestopt. Start opnieuw om een account te lenen.");
         }
         catch (Exception ex)
         {
@@ -367,11 +387,12 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopMinecraftAsync()
+    private async Task<bool> StopMinecraftAsync()
     {
         var process = _minecraftProcess;
-        if (process is null) return;
+        if (process is null) return true;
 
+        var stopped = false;
         try
         {
             if (!process.HasExited)
@@ -387,18 +408,23 @@ public partial class MainWindow : Window
                     try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
                 }
             }
+            stopped = process.HasExited;
         }
-        catch (InvalidOperationException) { }
+        catch (InvalidOperationException) { stopped = true; }
         catch (Exception ex)
         {
             _log.Error($"Minecraft cleanup mislukt: {ex.Message}");
         }
         finally
         {
-            try { process.Close(); } catch { }
-            try { process.Dispose(); } catch { }
-            _minecraftProcess = null;
+            if (stopped)
+            {
+                try { process.Close(); } catch { }
+                try { process.Dispose(); } catch { }
+                _minecraftProcess = null;
+            }
         }
+        return stopped;
     }
 
     private async Task BlockDeviceAsync()

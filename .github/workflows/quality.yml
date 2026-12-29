@@ -105,3 +105,13 @@ jobs:
           dotnet-version: '10.0.x'
       - name: Build and verify update-agent logic
         run: dotnet run --project updater-agent-crossplatform/HVMC.UpdateAgent.CrossPlatform.csproj -c Release -p:SelfContained=false -p:PublishSingleFile=false -- --self-test
+
+  cross-platform-build:
+    name: Linux / ChromeOS launcher build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build launcher-crossplatform/HVMCLauncher.CrossPlatform.csproj --configuration Release

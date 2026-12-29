@@ -32,7 +32,7 @@ def apply_ios(s,root,version,edit,write):
     edit(launcher,'int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {','int launchJVM(NSString *username, id launchTarget, int width, int height, int minVersion) {\n    if ([launchTarget isKindOfClass:NSDictionary.class] && !HVMCActive()) return -1;')
     surface=native/'SurfaceViewController.m'
     edit(surface,'#import "authenticator/BaseAuthenticator.h"','#import "authenticator/BaseAuthenticator.h"\n#import "HVMCLease.h"')
-    edit(surface,'            minVersion\n        );','            minVersion\n        );\n        HVMCRelease();')
+    edit(surface,'            minVersion\n        );','            minVersion\n        );\n        HVMCReleaseCompletedGame();')
     # Upstream packaging must retain Amethyst attribution; use HVMC version for update checks.
     edit('Makefile','VERSION     := 1.0','VERSION     := '+version)
     # Match the existing HVMC iOS package ID and the selected version.
