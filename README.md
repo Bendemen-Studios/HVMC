@@ -60,10 +60,11 @@ The organization remains responsible for its PCs and authorized users, while Ben
 
 - Windows x64
 - macOS Intel and Apple Silicon
-- Linux x64 and ARM64
-- ChromeOS via a dedicated Android launcher (in development)
+- Linux x64
+- ChromeOS x86_64 via Linux/Crostini (Java launcher with update agent)
+- Separate ChromeOS APK, Android APK and iOS/iPadOS companion apps (native builds pending)
 
-ChromeOS distribution plan: [docs/chromeos.md](docs/chromeos.md). The intended downloads are hosted in GitHub Releases: a directly installable APK and a school-managed private-app route through Managed Google Play. Crostini is not the supported ChromeOS path.
+See [ChromeOS and mobile distribution](docs/chromeos.md). The ChromeOS Linux AppImage runs the Java launcher and account pool. Android, ChromeOS APK and iOS are separate companion apps; official mobile Minecraft still needs its own license and account.
 
 ### Want to use the software for your organisation?
 
@@ -76,7 +77,8 @@ Mail then to info@bendemen.nl
 - ✅ Windows Launcher
 - ✅ Linux Launcher
 - ✅ Apple Launcher
-- ⭕ ChromeOS Android app (APK / Managed Google Play)
+- ⭕ ChromeOS APK (requires production signing and device tests)
+- ⭕ Android and iOS native companion apps (build/device tests pending)
 
 **Launcher Features**
 - ✅ Automatic Updates
@@ -168,4 +170,4 @@ De officiële Linux x86_64 AppImage en macOS Intel/Apple Silicon app bevatten de
 
 De agent volgt uitsluitend de centraal geselecteerde versie op accounts.hvmc.nl. Een downgrade vereist expliciete toestemming. Het pakket wordt gecontroleerd via de platformgebonden SHA-256-checksum; releases zonder checksum worden niet automatisch geïnstalleerd. Zodra de launcher gesloten is, wordt het pakket vervangen met herstelkopie; als de update tijdens gebruik werd aangeboden, start HVMC opnieuw. Licenties, client-ID, taal en Minecraft-bestanden blijven buiten het updatepakket.
 
-De agent is niet bedoeld voor Android-APK's; ChromeOS gebruikt de Linux-versie in de x86_64 Linux-omgeving. Windows behoudt de bestaande Windows Update Agent.
+De ChromeOS Linux-agent kiest het eigen ChromeOS-releasebestand en start opnieuw in FUSE-vrije extractiemodus. De afzonderlijke Chromebook- en Android-APK’s hebben een eigen updatecontrole; iOS gebruikt App Store/TestFlight of schoolbeheer. Windows behoudt de bestaande Windows Update Agent.

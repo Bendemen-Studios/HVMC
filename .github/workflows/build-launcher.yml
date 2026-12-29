@@ -6,6 +6,10 @@ on:
     paths:
       - 'launcher/**'
       - 'launcher-crossplatform/**'
+      - 'chromeos/**'
+      - 'mobile-android/**'
+      - 'mobile-ios/**'
+      - '.github/workflows/mobile-release.yml'
       - 'updater-agent-crossplatform/**'
       - '.github/workflows/cross-platform-release.yml'
       - 'updater-agent/**'
@@ -301,4 +305,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Cross-platform release asset build could not be started for $tag."
           }
+          gh workflow run mobile-release.yml --ref main -f release_tag=$tag
+          if ($LASTEXITCODE -ne 0) { throw "Mobile release build could not be started for $tag." }
 

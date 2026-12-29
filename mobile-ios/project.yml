@@ -1,0 +1,22 @@
+name: HVMC-iOS
+options:
+  bundleIdPrefix: nl.hvmc
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  HVMC:
+    type: application
+    platform: iOS
+    sources: [HVMC]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: nl.hvmc.ios
+        PRODUCT_NAME: HVMC
+        INFOPLIST_FILE: Info.plist
+        MARKETING_VERSION: "3.103"
+        CURRENT_PROJECT_VERSION: "310300"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO

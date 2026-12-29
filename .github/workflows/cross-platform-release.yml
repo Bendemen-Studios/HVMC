@@ -268,12 +268,20 @@ jobs:
           ARCH=x86_64 ./appimagetool --appimage-extract-and-run "$APPDIR" HVMC-linux-x86_64.AppImage
           test -s HVMC-linux-x86_64.AppImage
           sha256sum HVMC-linux-x86_64.AppImage > HVMC-linux-x86_64.AppImage.sha256
+          # Crostini uses the same native Java runtime, but a separate release
+          # asset/channel identity and FUSE-free restart mode.
+          cp HVMC-linux-x86_64.AppImage HVMC-chromeos-x86_64.AppImage
+          sha256sum HVMC-chromeos-x86_64.AppImage > HVMC-chromeos-x86_64.AppImage.sha256
+          cp chromeos/install.sh HVMC-ChromeOS-install.sh
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           files: |
             HVMC-linux-x86_64.AppImage
             HVMC-linux-x86_64.AppImage.sha256
+            HVMC-chromeos-x86_64.AppImage
+            HVMC-chromeos-x86_64.AppImage.sha256
+            HVMC-ChromeOS-install.sh
         env:
           GITHUB_TOKEN: ${{ github.token }}
 

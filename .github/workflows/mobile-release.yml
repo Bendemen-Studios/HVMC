@@ -1,0 +1,112 @@
+name: HVMC standalone Android, Chromebook and iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing approved-format release tag
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths:
+      - 'mobile-android/**'
+      - 'mobile-ios/**'
+      - '.github/workflows/mobile-release.yml'
+  pull_request:
+    paths:
+      - 'mobile-android/**'
+      - 'mobile-ios/**'
+      - '.github/workflows/mobile-release.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android and Chromebook APKs
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.sha }}
+      - name: Validate release tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]]
+          test "$(tr -d '[:space:]' < version.txt)" = "${TAG#v}"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Compile independent debug APKs
+        working-directory: mobile-android
+        run: gradle --no-daemon :app:assembleAndroidPhoneDebug :app:assembleChromebookDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HVMC-Android-ChromeOS-preview
+          path: mobile-android/app/build/outputs/apk/**/debug/*.apk
+      - name: Build signed release APKs (only with configured production key)
+        if: github.event_name == 'workflow_dispatch'
+        id: signed
+        env:
+          KEYSTORE_B64: ${{ secrets.HVMC_ANDROID_KEYSTORE_BASE64 }}
+          HVMC_ANDROID_STORE_PASSWORD: ${{ secrets.HVMC_ANDROID_STORE_PASSWORD }}
+          HVMC_ANDROID_KEY_ALIAS: ${{ secrets.HVMC_ANDROID_KEY_ALIAS }}
+          HVMC_ANDROID_KEY_PASSWORD: ${{ secrets.HVMC_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$HVMC_ANDROID_STORE_PASSWORD" || -z "$HVMC_ANDROID_KEY_ALIAS" || -z "$HVMC_ANDROID_KEY_PASSWORD" ]]; then
+            echo "::warning::Production signing not configured. Preview APKs available only as workflow artifacts."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          export HVMC_ANDROID_KEYSTORE="$RUNNER_TEMP/hvmc-release.jks"
+          trap 'rm -f -- "$HVMC_ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$HVMC_ANDROID_KEYSTORE"
+          chmod 600 "$HVMC_ANDROID_KEYSTORE"
+          (cd mobile-android; gradle --no-daemon :app:assembleAndroidPhoneRelease :app:assembleChromebookRelease)
+          mkdir -p mobile-release
+          cp mobile-android/app/build/outputs/apk/androidPhone/release/app-androidPhone-release.apk mobile-release/HVMC-Android.apk
+          cp mobile-android/app/build/outputs/apk/chromebook/release/app-chromebook-release.apk mobile-release/HVMC-ChromeOS.apk
+          for apk in mobile-release/*.apk; do "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"; done
+          (cd mobile-release; sha256sum HVMC-Android.apk > HVMC-Android.apk.sha256; sha256sum HVMC-ChromeOS.apk > HVMC-ChromeOS.apk.sha256)
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Upload signed APKs and checksums to existing release
+        if: steps.signed.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: gh release upload "$TAG" mobile-release/* --repo "$GITHUB_REPOSITORY"
+
+  ios:
+    name: iOS and iPadOS simulator build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.sha }}
+      - name: Build unsigned simulator app
+        env:
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          brew install xcodegen
+          VERSION=$(tr -d '[:space:]' < version.txt)
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]
+          if [[ -n "$TAG" ]]; then test "v$VERSION" = "$TAG"; fi
+          cd mobile-ios
+          xcodegen generate
+          xcodebuild -project HVMC-iOS.xcodeproj -scheme HVMC -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/hvmc-ios" CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$VERSION.0" build
+          ditto -c -k --keepParent "$RUNNER_TEMP/hvmc-ios/Build/Products/Release-iphonesimulator/HVMC.app" "$RUNNER_TEMP/HVMC-iOS-Simulator.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HVMC-iOS-Simulator
+          path: ${{ runner.temp }}/HVMC-iOS-Simulator.zip

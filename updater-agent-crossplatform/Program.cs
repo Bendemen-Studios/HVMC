@@ -225,12 +225,14 @@ internal static class Program
         if (restart && !IsRunning())
         {
             if (OperatingSystem.IsMacOS()) Start("/usr/bin/open", Target).Dispose();
+            else if (Chromebook) Start(Target, "--appimage-extract-and-run").Dispose();
             else Start(Target).Dispose();
         }
     }
+    private static bool Chromebook => OperatingSystem.IsLinux() && File.Exists(Path.Combine(Root, "chromeos"));
     private static string Asset() => OperatingSystem.IsMacOS()
         ? RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "HVMC-macos-apple-silicon.zip" : "HVMC-macos-intel.zip"
-        : RuntimeInformation.ProcessArchitecture == Architecture.X64 ? "HVMC-linux-x86_64.AppImage" : throw new PlatformNotSupportedException("Linux x64 vereist.");
+        : RuntimeInformation.ProcessArchitecture == Architecture.X64 ? (Chromebook ? "HVMC-chromeos-x86_64.AppImage" : "HVMC-linux-x86_64.AppImage") : throw new PlatformNotSupportedException("Linux x64 vereist.");
     private static async Task<string?> Checksum(string tag, string asset)
     {
         foreach (var manifest in new[] { asset + ".sha256", "HVMC-SHA256SUMS.txt" })

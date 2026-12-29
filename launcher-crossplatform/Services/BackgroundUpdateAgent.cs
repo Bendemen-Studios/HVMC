@@ -37,6 +37,10 @@ internal static class BackgroundUpdateAgent
             var version = Installation.ParseVersion(App.AppVersion);
             if (version == null) return true;
             Installation.RecordVersion(target, root, version);
+            if (OperatingSystem.IsLinux() &&
+                (Path.GetFileName(target).StartsWith("HVMC-chromeos", StringComparison.OrdinalIgnoreCase) ||
+                 Environment.GetEnvironmentVariable("HVMC_CHROMEOS") == "1"))
+                Installation.WriteAtomic(Path.Combine(root, "chromeos"), "1");
             // Copy the packaged agent out of the transient AppImage mount before
             // starting it, so it remains accessible when the launcher closes.
             var installer = Path.Combine(root, "install-" + Guid.NewGuid().ToString("N"));
