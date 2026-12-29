@@ -109,11 +109,18 @@ public partial class MainWindow : Window
     private bool _deviceBlocked;
     private bool _playInProgress;
     private bool _launcherUpdateScheduled;
+    private bool _launcherVersionReady;
+    private bool _versionCheckInProgress;
+    private bool _pcAuthorized;
+    private bool _startupInProgress;
     private Task<bool>? _startupVersionCheckTask;
+    private string _versionGateStatus = "Versie controleren...";
+    private string? _requiredLauncherRelease;
+    private DateTimeOffset _versionGateStartedAt;
     private Process? _minecraftProcess;
     private readonly System.Windows.Threading.DispatcherTimer _updaterStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
 
-    private string _statusSource = "Klaar om te spelen.";
+    private string _statusSource = "Versie controleren...";
     private string _loadingSource = "Controleren op updates...";
     private string _playSource = "SPELEN";
 
@@ -169,24 +176,133 @@ public partial class MainWindow : Window
             if (DateTimeOffset.UtcNow - status.GetProperty("updatedAt").GetDateTimeOffset() > TimeSpan.FromMinutes(15))
                 label = L("Laatste status verouderd", "Last status is stale");
             UpdaterStatusText.Text = $"{L("Geïnstalleerd", "Installed")}: {installed} · {L("Goedgekeurd", "Approved")}: {approved} · {label}";
+            // Only close an idle, authorized homepage for the exact freshly
+            // approved, staged release. The agent reconfirms it before replacing
+            // the executable and restarts the launcher; never interrupt gameplay.
+            if (state == "pending" && !_launcherVersionReady && !_versionCheckInProgress &&
+                !_startupInProgress && !_playInProgress && !_launcherUpdateScheduled &&
+                !_deviceBlocked && _pcAuthorized && _leaseId is null && _minecraftProcess is null &&
+                !AuthorizationPanel.IsVisible && ExitButton.IsEnabled &&
+                _requiredLauncherRelease is not null && approved == _requiredLauncherRelease &&
+                status.GetProperty("updatedAt").GetDateTimeOffset() >= _versionGateStartedAt)
+            {
+                var staged = Path.Combine(_root, "UpdateAgent", $"HVMC-{approved}.pending.exe");
+                if (File.Exists(staged) && File.Exists(staged + ".version") &&
+                    File.ReadAllText(staged + ".version").Trim() == approved)
+                {
+                    _launcherUpdateScheduled = true;
+                    RefreshPlayAvailability();
+                    UpdateCheckButton.IsEnabled = false;
+                    SetStatus("Update gereed. Launcher wordt opnieuw gestart...");
+                    Close();
+                }
+            }
         }
         catch { UpdaterStatusText.Text = L("Updaterstatus nog niet beschikbaar", "Updater status not available yet"); }
     }
 
     private async void UpdateCheckButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_launcherUpdateScheduled || (_startupVersionCheckTask is not null && !_startupVersionCheckTask.IsCompleted)) return;
+        if (_playInProgress || _launcherUpdateScheduled || _versionCheckInProgress || _startupInProgress) return;
+        if (!_pcAuthorized && !string.IsNullOrWhiteSpace(_deviceToken))
+            await InitializeStartupChecksAsync();
+        else
+            await RunVersionGateAsync();
+        RefreshUpdaterStatus();
+    }
+
+    private bool CanPlay() => _pcAuthorized && _launcherVersionReady &&
+        !_versionCheckInProgress && !_startupInProgress && !_playInProgress &&
+        !_deviceBlocked && !_launcherUpdateScheduled && !AuthorizationPanel.IsVisible &&
+        !LoadingOverlay.IsVisible;
+
+    private void RefreshPlayAvailability() => PlayButton.IsEnabled = CanPlay();
+
+    private void RequestAgentCheck()
+    {
+        var dir = Path.Combine(_root, "UpdateAgent");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "check-now.request"), "");
+    }
+
+    private async Task<bool> RunVersionGateAsync()
+    {
+        if (_versionCheckInProgress)
+            return _startupVersionCheckTask is not null && await _startupVersionCheckTask;
+        _versionCheckInProgress = true;
+        _launcherVersionReady = false;
+        _requiredLauncherRelease = null;
+        _versionGateStartedAt = DateTimeOffset.UtcNow;
+        _versionGateStatus = "Versie controleren...";
         UpdateCheckButton.IsEnabled = false;
+        RefreshPlayAvailability();
+        if (!AuthorizationPanel.IsVisible) SetStatus(_versionGateStatus);
         try
         {
-            if (!App.IsInstalledAgentRunning()) App.EnsureBundledUpdateAgent();
-            var dir = Path.Combine(_root, "UpdateAgent");
-            Directory.CreateDirectory(dir);
-            File.WriteAllText(Path.Combine(dir, "check-now.request"), "");
-            await Task.Delay(TimeSpan.FromSeconds(3));
+            _startupVersionCheckTask = VerifyApprovedLauncherAsync();
+            _launcherVersionReady = await _startupVersionCheckTask;
+            return _launcherVersionReady;
         }
-        catch { }
-        finally { UpdateCheckButton.IsEnabled = true; RefreshUpdaterStatus(); }
+        finally
+        {
+            _versionCheckInProgress = false;
+            UpdateCheckButton.IsEnabled = !_launcherUpdateScheduled;
+            RefreshPlayAvailability();
+            if (!AuthorizationPanel.IsVisible && !_deviceBlocked && !_launcherUpdateScheduled)
+                SetStatus(_launcherVersionReady && _pcAuthorized ? "Klaar om te spelen." : _versionGateStatus);
+        }
+    }
+
+    private async Task<bool> VerifyApprovedLauncherAsync()
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(LauncherVersionCheckTimeout);
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"{PoolApi}/v1/launcher/releases/launcher/current?check={Guid.NewGuid():N}");
+            request.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true, NoStore = true };
+            using var response = await _http.SendAsync(request, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
+            var release = document.RootElement;
+            var decision = LauncherUpdateGate.Evaluate(LauncherVersion,
+                release.GetProperty("version").GetString(),
+                release.GetProperty("sourceRef").GetString(),
+                release.TryGetProperty("allowDowngrade", out var flag) && flag.ValueKind == JsonValueKind.True);
+            if (decision == LauncherUpdateGate.Decision.Invalid)
+                throw new InvalidOperationException("Ongeldige of niet-ondersteunde goedgekeurde versie.");
+
+            // Refresh the background agent immediately instead of waiting for its normal polling interval.
+            try
+            {
+                if (!App.IsInstalledAgentRunning()) App.EnsureBundledUpdateAgent();
+                if (App.IsInstalledAgentRunning()) RequestAgentCheck();
+            }
+            catch (Exception ex) { WriteLauncherLog($"Updater starten/verzoeken mislukt: {ex.Message}"); }
+
+            if (decision == LauncherUpdateGate.Decision.Ready)
+            {
+                _versionGateStatus = "Launcherversie gecontroleerd.";
+                return true;
+            }
+
+            _requiredLauncherRelease = Version.Parse(release.GetProperty("version").GetString()!).ToString(2);
+            _versionGateStatus = "Update vereist. Wacht tot de updater klaar is en de launcher opnieuw start.";
+            if (!AuthorizationPanel.IsVisible) SetStatus(_versionGateStatus);
+            if (!App.IsInstalledAgentRunning())
+            {
+                // Older installations retain the existing safe download/replacement flow.
+                if (!await CheckForLauncherUpdateAsync())
+                    _versionGateStatus = "Update vereist. Klik op Updates controleren om opnieuw te proberen.";
+            }
+            return false;
+        }
+        catch (Exception ex)
+        {
+            WriteLauncherLog($"Verplichte launcherversiecontrole mislukt: {ex.Message}");
+            _versionGateStatus = "Versiecontrole mislukt. Controleer je internetverbinding en klik op Updates controleren.";
+            return false;
+        }
     }
 
     private void LanguageSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -261,68 +377,47 @@ public partial class MainWindow : Window
         WriteLauncherLog($"Launcher versie {LauncherVersion}, Minecraft {_minecraftVersion}, Fabric {_fabricVersion}.");
 
         // Start all network checks after the first frame is visible.
-        // This call is intentionally fire-and-forget: the launcher must not
-        // freeze on "Versie controleren..." while GitHub or the account server
-        // is slow. PlayButton_Click still awaits the version check before launch.
+        // Keep the homepage responsive while the authoritative release and
+        // authorization checks run. Play remains disabled until both succeed.
         _ = InitializeStartupChecksAsync();
     }
 
     private async Task InitializeStartupChecksAsync()
     {
+        if (_startupInProgress) return;
+        _startupInProgress = true;
+        RefreshPlayAvailability();
+        var versionCheck = RunVersionGateAsync();
         try
         {
-            // Start the version check immediately, but never make the launcher
-            // wait for GitHub before becoming usable. If the user clicks Play
-            // while the check is still running, PlayButton_Click will await it
-            // before starting Minecraft.
-            _startupVersionCheckTask = CheckForLauncherUpdateAsync();
-
             if (!string.IsNullOrWhiteSpace(_deviceToken))
             {
-                var authorized = await EnsurePcAuthorizedAsync();
-                if (!authorized)
+                _pcAuthorized = await EnsurePcAuthorizedAsync();
+                if (_pcAuthorized)
                 {
-                    PlayButton.IsEnabled = false;
-                    return;
+                    await SendPcHeartbeatAsync();
+                    StartPcHeartbeat();
                 }
-
-                await SendPcHeartbeatAsync();
-                StartPcHeartbeat();
-            }
-
-            // Do not enable Play until the startup release check has actually
-            // completed. This prevents a race where the UI says "Klaar om te
-            // spelen" while the version task is still running.
-            if (_startupVersionCheckTask is not null)
-            {
-                try
-                {
-                    await _startupVersionCheckTask;
-                }
-                catch (Exception ex)
-                {
-                    WriteLauncherLog($"Startup-versiecontrole kon niet worden afgerond: {ex.Message}");
-                }
-            }
-
-            if (!_launcherUpdateScheduled && AuthorizationPanel.Visibility != Visibility.Visible)
-            {
-                SetStatus("Klaar om te spelen.");
-                PlayButton.IsEnabled = true;
             }
         }
         catch (DeviceBlockedException)
         {
+            _pcAuthorized = false;
             await HandleDeviceBlockedAsync();
         }
         catch (Exception ex)
         {
+            _pcAuthorized = false;
             WriteLauncherLog($"Achtergrond-startupcontrole mislukt: {ex.Message}");
-            if (AuthorizationPanel.Visibility != Visibility.Visible && !_launcherUpdateScheduled)
-            {
-                SetStatus("Klaar om te spelen.");
-                PlayButton.IsEnabled = true;
-            }
+        }
+        finally
+        {
+            await versionCheck;
+            _startupInProgress = false;
+            RefreshPlayAvailability();
+            if (!AuthorizationPanel.IsVisible && !_deviceBlocked && !_launcherUpdateScheduled)
+                SetStatus(!_launcherVersionReady ? _versionGateStatus :
+                    _pcAuthorized ? "Klaar om te spelen." : "Pc-autorisatie mislukt. Klik op Updates controleren om opnieuw te proberen.");
         }
     }
 
@@ -370,48 +465,23 @@ public partial class MainWindow : Window
             AuthorizationPanel.Visibility = Visibility.Collapsed;
             await SendPcHeartbeatAsync();
             StartPcHeartbeat();
+            _pcAuthorized = true;
 
-            if (_startupVersionCheckTask is not null)
-            {
-                try
-                {
-                    await _startupVersionCheckTask;
-                }
-                catch (Exception ex)
-                {
-                    WriteLauncherLog($"Versiecontrole na pc-autorisatie gaf een fout: {ex.Message}");
-                }
-            }
-
-            if (!_launcherUpdateScheduled)
-            {
-                SetStatus("Pc geautoriseerd. Klaar om te spelen.");
-                PlayButton.IsEnabled = true;
-            }
+            // Registration does not bypass the update requirement.
+            await RunVersionGateAsync();
+            RefreshPlayAvailability();
         }
-        catch (Exception ex) { SetStatus("Pc-autorisatie mislukt."); ShowError("Pc-autorisatie mislukt", ex); }
+        catch (Exception ex) { _pcAuthorized = false; RefreshPlayAvailability(); SetStatus("Pc-autorisatie mislukt."); ShowError("Pc-autorisatie mislukt", ex); }
         finally { AuthorizeButton.IsEnabled = true; }
     }
 
     private async void PlayButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_playInProgress || _launcherUpdateScheduled)
-            return;
+        if (!CanPlay()) return;
 
-        if (_startupVersionCheckTask is not null)
-        {
-            try
-            {
-                await _startupVersionCheckTask;
-            }
-            catch (Exception ex)
-            {
-                WriteLauncherLog($"Startup-versiecontrole gaf een fout vóór starten: {ex.Message}");
-            }
-
-            if (_launcherUpdateScheduled)
-                return;
-        }
+        // A release may have been approved while the homepage was open.
+        // Lock Play immediately and revalidate before acquiring any Minecraft account.
+        if (!await RunVersionGateAsync() || !CanPlay()) return;
 
         _playInProgress = true;
         PlayButton.IsEnabled = false;
@@ -424,7 +494,8 @@ public partial class MainWindow : Window
             // before creating a fresh CmlLib process.
             await EnsurePreviousMinecraftProcessStoppedAsync();
 
-            if (!await EnsurePcAuthorizedAsync()) { ExitButton.IsEnabled = true; return; }
+            _pcAuthorized = await EnsurePcAuthorizedAsync();
+            if (!_pcAuthorized) { ExitButton.IsEnabled = true; return; }
             var minecraftPath = new MinecraftPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".minecraft"));
             _contentUpdateFailed = false;
             SetStatus("HVMC content synchroniseren...");
@@ -532,10 +603,10 @@ public partial class MainWindow : Window
             await EnsurePreviousMinecraftProcessStoppedAsync();
             _playInProgress = false;
             SetPlayLabel("SPELEN");
-            PlayButton.IsEnabled = !AuthorizationPanel.IsVisible;
+            RefreshPlayAvailability();
             ExitButton.IsEnabled = true;
             // Do not overwrite an error status with "Klaar om te spelen".
-            if (AuthorizationPanel.Visibility != Visibility.Visible && !_deviceBlocked
+            if (CanPlay()
                 && !_statusSource.StartsWith("Minecraft is gestopt", StringComparison.OrdinalIgnoreCase))
                 SetStatus("Klaar om te spelen.");
         }
@@ -797,6 +868,8 @@ public partial class MainWindow : Window
     {
         if (_deviceBlocked) return;
         _deviceBlocked = true;
+        _pcAuthorized = false;
+        RefreshPlayAvailability();
         _leaseHeartbeatCts?.Cancel();
         _pcHeartbeatCts?.Cancel();
 
@@ -1645,8 +1718,8 @@ public partial class MainWindow : Window
         {
             SetStatus("HVMC content opnieuw downloaden...");
             await RunUpdaterAsync(forceRedownload: true);
-            SetStatus("HVMC content is bijgewerkt. Klaar om te spelen.");
-            PlayButton.IsEnabled = true;
+            SetStatus(_launcherVersionReady ? "HVMC content is bijgewerkt. Klaar om te spelen." : _versionGateStatus);
+            RefreshPlayAvailability();
         }
         catch (Exception ex)
         {
@@ -1657,8 +1730,8 @@ public partial class MainWindow : Window
         finally
         {
             ExitButton.IsEnabled = true;
-            if (!PlayButton.IsEnabled && !_contentUpdateFailed)
-                PlayButton.IsEnabled = true;
+            if (!_contentUpdateFailed)
+                RefreshPlayAvailability();
         }
     }
 

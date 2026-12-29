@@ -258,6 +258,9 @@ jobs:
           $probe = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--verify-bundled-agent' -PassThru
           if (-not $probe.WaitForExit(60000)) { $probe.Kill(); throw 'Bundled legacy migration probe timed out' }
           if ($probe.ExitCode -ne 0) { throw "Bundled legacy migration probe failed: $($probe.ExitCode)" }
+          $gate = Start-Process -FilePath (Resolve-Path $exe).Path -ArgumentList '--verify-update-gate' -PassThru
+          if (-not $gate.WaitForExit(60000)) { $gate.Kill(); throw 'Mandatory update gate probe timed out' }
+          if ($gate.ExitCode -ne 0) { throw "Mandatory update gate probe failed: $($gate.ExitCode)" }
 
       - name: Install Inno Setup
         shell: pwsh

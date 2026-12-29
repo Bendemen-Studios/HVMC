@@ -42,6 +42,12 @@ public partial class App : System.Windows.Application
         {
             // CI smoke test of the actual published single-file artifact;
             // this mode never touches the user's installation or registry.
+            if (e.Args.Any(a => string.Equals(a, "--verify-update-gate", StringComparison.OrdinalIgnoreCase)))
+            {
+                Shutdown(LauncherUpdateGate.SelfTest() ? 0 : 1);
+                return;
+            }
+
             if (e.Args.Any(a => string.Equals(a, "--verify-bundled-agent", StringComparison.OrdinalIgnoreCase)))
             {
                 Shutdown(VerifyBundledAgent() ? 0 : 1);
