@@ -287,7 +287,20 @@ public partial class App : System.Windows.Application
         try { File.AppendAllText(Path.Combine(Root, "launcher.log"), $"[{DateTime.Now:O}] Update Agent migratie: {ex.Message}{Environment.NewLine}"); } catch { }
     }
 
-    private static void EnsureBundledUpdateAgent()
+    internal static bool IsInstalledAgentRunning()
+    {
+        foreach (var process in Process.GetProcessesByName("HVMC.UpdateAgent"))
+        {
+            using (process)
+            {
+                try { if (!process.HasExited && string.Equals(process.MainModule?.FileName, InstalledAgent, StringComparison.OrdinalIgnoreCase)) return true; }
+                catch { }
+            }
+        }
+        return false;
+    }
+
+    internal static void EnsureBundledUpdateAgent()
     {
         var temp = Path.Combine(InstallDir, $"HVMC-agent-{Guid.NewGuid():N}.new.exe");
         try
@@ -320,6 +333,7 @@ public partial class App : System.Windows.Application
 
         try
         {
+            if (IsInstalledAgentRunning()) { UpdateAgentAvailable = true; return; }
             // The updater owns a per-user mutex; starting an extra instance is
             // harmless if another is already active. No elevation is required.
             using var started = Process.Start(new ProcessStartInfo

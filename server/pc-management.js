@@ -67,6 +67,19 @@ export function registerPcManagement(app, db, {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_pcs_org ON pcs(organization_id);
+    CREATE TABLE IF NOT EXISTS pc_update_reports (
+      pc_id INTEGER PRIMARY KEY REFERENCES pcs(id) ON DELETE CASCADE,
+      installed_version TEXT,
+      agent_version TEXT NOT NULL,
+      approved_version TEXT,
+      state TEXT NOT NULL,
+      reported_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS pc_update_requests (
+      pc_id INTEGER PRIMARY KEY REFERENCES pcs(id) ON DELETE CASCADE,
+      requested_at TEXT NOT NULL,
+      acknowledged_at TEXT
+    );
     CREATE TABLE IF NOT EXISTS pc_auth_codes (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       code_hash TEXT NOT NULL UNIQUE,
@@ -95,7 +108,7 @@ export function registerPcManagement(app, db, {
   const now = () => new Date().toISOString();
   const cleanup = () => db.prepare('DELETE FROM pc_auth_codes WHERE expires_at<=? OR used_at IS NOT NULL').run(now());
 
-  function device(req, res) {
+  function device(req, res, touch = true) {
     const clientId = String(req.body?.clientId || req.headers['x-hvmc-client-id'] || '').trim().slice(0, 200);
     const token = String(req.headers[DEVICE_TOKEN_HEADER] || '').trim();
     if (!clientId || !token) {
@@ -123,7 +136,7 @@ export function registerPcManagement(app, db, {
       res.status(403).json({ error: 'Deze pc is door een beheerder geblokkeerd.', blocked: true });
       return null;
     }
-    db.prepare('UPDATE pcs SET last_seen_at=?,last_ip=? WHERE id=?')
+    if (touch) db.prepare('UPDATE pcs SET last_seen_at=?,last_ip=? WHERE id=?')
       .run(now(), String(req.ip || req.socket.remoteAddress || ''), pc.id);
     return pc;
   }
@@ -237,6 +250,36 @@ export function registerPcManagement(app, db, {
     db.prepare('UPDATE pcs SET os_version=?,launcher_version=?,last_seen_at=?,last_ip=? WHERE id=?')
       .run(osVersion || null, launcherVersion || null, now(), String(req.ip || req.socket.remoteAddress || ''), pc.id);
     res.json({ ok: true, online: true });
+  });
+
+  app.post('/v1/launcher/pc/update-status', (req, res) => {
+    const pc = device(req, res, false);
+    if (!pc) return;
+    const { installedVersion, agentVersion, approvedVersion, state } = req.body || {};
+    const validVersion = v => typeof v === 'string' && /^\d{1,4}\.\d{1,4}$/.test(v);
+    const validOptional = v => v == null || validVersion(v);
+    const states = new Set(['checking','current','downloading','pending','installing','updated','retry','error','blocked_downgrade','no_release']);
+    if (!validOptional(installedVersion) || !validVersion(agentVersion) || !validOptional(approvedVersion) || !states.has(state)) {
+      return res.status(400).json({ error: 'Ongeldige updaterstatus.' });
+    }
+    const stamp = now();
+    db.prepare(`INSERT INTO pc_update_reports(pc_id,installed_version,agent_version,approved_version,state,reported_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(pc_id) DO UPDATE SET installed_version=excluded.installed_version,
+      agent_version=excluded.agent_version,approved_version=excluded.approved_version,state=excluded.state,reported_at=excluded.reported_at`)
+      .run(pc.id, installedVersion ?? null, agentVersion, approvedVersion ?? null, state, stamp);
+    res.json({ ok: true });
+  });
+
+  // A request only asks the authenticated HVMC updater to recheck the globally
+  // approved release. No executable URL, shell command or version comes from an administrator.
+  app.post('/v1/launcher/pc/update-request', (req, res) => {
+    const pc = device(req, res, false);
+    if (!pc) return;
+    const min = new Date(Date.now() - 7 * 86400000).toISOString();
+    const result = db.prepare(`UPDATE pc_update_requests SET acknowledged_at=?
+      WHERE pc_id=? AND acknowledged_at IS NULL AND requested_at>=? AND requested_at>=?`)
+      .run(now(), pc.id, min, pc.created_at);
+    res.json({ checkApprovedRelease: result.changes === 1 });
   });
 
   app.get('/v1/launcher/pc/status', (req, res) => {
@@ -370,15 +413,33 @@ export function registerPcManagement(app, db, {
     if (!requirePcRead(req, res)) return;
     const principal = req.adminPrincipal;
     const where = principal.role === 'admin' ? 'WHERE pcs.deleted=0' : 'WHERE pcs.deleted=0 AND pcs.organization_id=?';
-    const rows = db.prepare(`SELECT pcs.id,pcs.client_id,pcs.name,pcs.blocked,pcs.deleted,pcs.organization_id,organizations.name AS organization_name,pcs.last_seen_at,pcs.last_ip,pcs.os_version,pcs.launcher_version,leases.id AS lease_id,leases.expires_at,accounts.slot AS account_slot,accounts.label AS account_label,accounts.microsoft_username FROM pcs LEFT JOIN organizations ON organizations.id=pcs.organization_id LEFT JOIN leases ON leases.client_id=pcs.client_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=leases.account_id AND a.organization_id IS pcs.organization_id) LEFT JOIN accounts ON accounts.id=leases.account_id AND accounts.organization_id IS pcs.organization_id ${where} ORDER BY COALESCE(organizations.name,''),pcs.name`)
-      .all(...(principal.role === 'admin' ? [] : [principal.organizationId]));
+    const rows = db.prepare(`SELECT pcs.id,pcs.client_id,pcs.name,pcs.blocked,pcs.deleted,pcs.organization_id,organizations.name AS organization_name,pcs.last_seen_at,pcs.last_ip,pcs.os_version,pcs.launcher_version,leases.id AS lease_id,leases.expires_at,accounts.slot AS account_slot,accounts.label AS account_label,accounts.microsoft_username,pc_update_reports.installed_version AS agentInstalledVersion,pc_update_reports.agent_version AS agentVersion,pc_update_reports.approved_version AS agentApprovedVersion,pc_update_reports.state AS agentState,pc_update_reports.reported_at AS agentReportedAt,pc_update_requests.requested_at AS updateRequestedAt,pc_update_requests.acknowledged_at AS updateAcknowledgedAt FROM pcs LEFT JOIN pc_update_requests ON pc_update_requests.pc_id=pcs.id AND pc_update_requests.requested_at>=pcs.created_at AND pc_update_requests.requested_at>=? LEFT JOIN pc_update_reports ON pc_update_reports.pc_id=pcs.id AND pc_update_reports.reported_at>=pcs.created_at LEFT JOIN organizations ON organizations.id=pcs.organization_id LEFT JOIN leases ON leases.client_id=pcs.client_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=leases.account_id AND a.organization_id IS pcs.organization_id) LEFT JOIN accounts ON accounts.id=leases.account_id AND accounts.organization_id IS pcs.organization_id ${where} ORDER BY COALESCE(organizations.name,''),pcs.name`)
+      .all(new Date(Date.now() - 7 * 86400000).toISOString(), ...(principal.role === 'admin' ? [] : [principal.organizationId]));
     const timestamp = Date.now();
     const approval = launcherApproval(db);
     res.json({ launcherRelease: approval, pcs: rows.map(row => ({
       ...row,
       online: row.last_seen_at ? timestamp - Date.parse(row.last_seen_at) < PC_ONLINE_MS : false,
-      launcherUpdateStatus: launcherUpdateStatus(row.launcher_version, approval, Boolean(row.blocked))
+      launcherUpdateStatus: launcherUpdateStatus(row.launcher_version, approval, Boolean(row.blocked)),
+      agentOnline: !row.blocked && Boolean(row.agentReportedAt && timestamp - Date.parse(row.agentReportedAt) < 15 * 60 * 1000),
+      agentUpdateStatus: launcherUpdateStatus(row.agentInstalledVersion, approval, Boolean(row.blocked))
     })) });
+  });
+
+  app.post('/v1/admin/pcs/:id/check-update', (req, res) => {
+    if (!requirePcWrite(req, res)) return;
+    const principal = req.adminPrincipal;
+    const pc = db.prepare('SELECT * FROM pcs WHERE id=? AND deleted=0').get(Number(req.params.id));
+    if (!pc || (principal.role !== 'admin' && pc.organization_id !== principal.organizationId))
+      return res.status(404).json({ error: 'PC niet gevonden.' });
+    if (pc.blocked) return res.status(409).json({ error: 'PC is geblokkeerd.' });
+    if (!launcherApproval(db)) return res.status(409).json({ error: 'Geen goedgekeurde release.' });
+    const stamp = now();
+    const recent = new Date(Date.now() - 60000).toISOString();
+    db.prepare(`INSERT INTO pc_update_requests(pc_id,requested_at,acknowledged_at) VALUES(?,?,NULL)
+      ON CONFLICT(pc_id) DO UPDATE SET requested_at=excluded.requested_at,acknowledged_at=NULL
+      WHERE pc_update_requests.requested_at<?`).run(pc.id, stamp, recent);
+    res.json({ ok: true, queued: true });
   });
 
   app.patch('/v1/admin/pcs/:id', (req, res) => {
@@ -406,7 +467,10 @@ export function registerPcManagement(app, db, {
       const moved = organizationId !== current.organization_id;
       if (moved && licenseUsage(db, organizationId).available === 0) return false;
       db.prepare('UPDATE pcs SET name=?,blocked=?,organization_id=? WHERE id=?').run(name, blocked, organizationId, id);
-      if (blocked || moved) db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+      if (blocked || moved) {
+        db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+        db.prepare('DELETE FROM pc_update_requests WHERE pc_id=?').run(pc.id);
+      }
       return true;
     }).immediate();
     if (!updated) return res.status(409).json({ error: 'PC niet beschikbaar of geen vrije licentie in de doelorganisatie.' });
@@ -421,6 +485,8 @@ export function registerPcManagement(app, db, {
       const pc = db.prepare('SELECT client_id,organization_id FROM pcs WHERE id=? AND deleted=0').get(id);
       if (!pc || (principal.role !== 'admin' && pc.organization_id !== principal.organizationId)) return null;
       const released = db.prepare('DELETE FROM leases WHERE client_id=?').run(pc.client_id);
+      db.prepare('DELETE FROM pc_update_requests WHERE pc_id=?').run(id);
+      db.prepare('DELETE FROM pc_update_reports WHERE pc_id=?').run(id);
       db.prepare('UPDATE pcs SET deleted=1,blocked=1,device_token_hash=? WHERE id=?')
         .run(hash(crypto.randomBytes(32).toString('base64url')), id);
       return { ok: true, releasedLeases: released.changes, ...licenseUsage(db, pc.organization_id) };

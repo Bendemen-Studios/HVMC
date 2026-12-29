@@ -227,6 +227,8 @@ jobs:
           $agent = "artifacts/UpdateAgent/HVMC.UpdateAgent.exe"
           if (-not (Test-Path -LiteralPath $agent)) { throw "HVMC.UpdateAgent.exe ontbreekt." }
           if ((Get-Item -LiteralPath $agent).Length -lt 1MB) { throw "HVMC.UpdateAgent.exe lijkt ongeldig." }
+          $test = Start-Process -FilePath (Resolve-Path $agent).Path -ArgumentList "--self-test" -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "HVMC Update Agent self-test failed." }
 
       - name: Restore
         run: dotnet restore launcher/HVMCLauncher.csproj

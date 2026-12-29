@@ -1,7 +1,7 @@
 <Window x:Class="HVMCLauncher.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="HVMC School Launcher" Width="520" Height="650" MinWidth="460" MinHeight="580"
+        Title="HVMC School Launcher" Width="520" Height="705" MinWidth="460" MinHeight="580"
         WindowStartupLocation="CenterScreen" ResizeMode="NoResize"
         Background="#F7F4EC" Foreground="#27241E">
     <Grid Margin="42">
@@ -34,6 +34,8 @@
         <StackPanel Grid.Row="3" HorizontalAlignment="Center" Margin="0,25,0,0">
             <TextBlock Text="Bendemen Studios" FontSize="12" Foreground="#9A907D" HorizontalAlignment="Center" />
             <TextBlock x:Name="VersionText" Text="Launcher controleren..." FontSize="11" Foreground="#AAA18F" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Width="430" Margin="0,4,0,0" />
+            <TextBlock x:Name="UpdaterStatusText" Text="Updater controleren..." FontSize="11" Foreground="#746B5B" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" Margin="0,8,0,4" />
+            <Button x:Name="UpdateCheckButton" Content="Updates controleren" Click="UpdateCheckButton_Click" HorizontalAlignment="Center" Padding="12,4" Background="#FFFFFF" BorderBrush="#C9B98F" />
         </StackPanel>
 
         <!-- Full-window loading overlay used while checking/updating HVMC. -->

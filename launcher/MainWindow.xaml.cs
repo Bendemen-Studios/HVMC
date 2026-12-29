@@ -111,6 +111,7 @@ public partial class MainWindow : Window
     private bool _launcherUpdateScheduled;
     private Task<bool>? _startupVersionCheckTask;
     private Process? _minecraftProcess;
+    private readonly System.Windows.Threading.DispatcherTimer _updaterStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
 
     private string _statusSource = "Klaar om te spelen.";
     private string _loadingSource = "Controleren op updates...";
@@ -126,6 +127,66 @@ public partial class MainWindow : Window
         StatusText.Text = LauncherLanguage.T(_statusSource);
         LoadingText.Text = LauncherLanguage.T(_loadingSource);
         RefreshVersionDisplay();
+        UpdateCheckButton.Content = LauncherLanguage.IsEnglish ? "Check for updates" : "Updates controleren";
+        RefreshUpdaterStatus();
+    }
+
+    private void RefreshUpdaterStatus()
+    {
+        string L(string nl, string en) => LauncherLanguage.IsEnglish ? en : nl;
+        try
+        {
+            if (!App.IsInstalledAgentRunning())
+            {
+                UpdaterStatusText.Text = L("Achtergrond-updater niet actief", "Background updater not running");
+                return;
+            }
+            var path = Path.Combine(_root, "UpdateAgent", "status.json");
+            if (!File.Exists(path))
+            {
+                UpdaterStatusText.Text = L("Updater wacht op de eerste controle", "Updater waiting for its first check");
+                return;
+            }
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            var status = doc.RootElement;
+            var state = status.GetProperty("state").GetString();
+            var installed = status.GetProperty("installedVersion").GetString() ?? "-";
+            var approved = status.GetProperty("approvedVersion").GetString() ?? "-";
+            var label = state switch
+            {
+                "checking" => L("Controleren", "Checking"),
+                "current" => L("Actueel", "Up to date"),
+                "downloading" => L("Downloaden", "Downloading"),
+                "pending" => L("Klaar; wacht op afsluiten", "Ready; waiting for exit"),
+                "installing" => L("Installeren", "Installing"),
+                "updated" => L("Bijgewerkt", "Updated"),
+                "retry" => L("Nieuwe poging later", "Retry later"),
+                "blocked_downgrade" => L("Downgrade geweigerd", "Downgrade blocked"),
+                "no_release" => L("Geen goedgekeurde release", "No approved release"),
+                "error" => L("Controle mislukt", "Check failed"),
+                _ => L("Onbekend", "Unknown")
+            };
+            if (DateTimeOffset.UtcNow - status.GetProperty("updatedAt").GetDateTimeOffset() > TimeSpan.FromMinutes(15))
+                label = L("Laatste status verouderd", "Last status is stale");
+            UpdaterStatusText.Text = $"{L("Geïnstalleerd", "Installed")}: {installed} · {L("Goedgekeurd", "Approved")}: {approved} · {label}";
+        }
+        catch { UpdaterStatusText.Text = L("Updaterstatus nog niet beschikbaar", "Updater status not available yet"); }
+    }
+
+    private async void UpdateCheckButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_launcherUpdateScheduled || (_startupVersionCheckTask is not null && !_startupVersionCheckTask.IsCompleted)) return;
+        UpdateCheckButton.IsEnabled = false;
+        try
+        {
+            if (!App.IsInstalledAgentRunning()) App.EnsureBundledUpdateAgent();
+            var dir = Path.Combine(_root, "UpdateAgent");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "check-now.request"), "");
+            await Task.Delay(TimeSpan.FromSeconds(3));
+        }
+        catch { }
+        finally { UpdateCheckButton.IsEnabled = true; RefreshUpdaterStatus(); }
     }
 
     private void LanguageSwitch_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -161,8 +222,11 @@ public partial class MainWindow : Window
         Directory.CreateDirectory(_root);
         WriteLauncherLog("Launcher gestart.");
         Loaded += MainWindow_Loaded;
+        _updaterStatusTimer.Tick += (_, _) => RefreshUpdaterStatus();
+        _updaterStatusTimer.Start();
         Closed += (_, _) =>
         {
+            _updaterStatusTimer.Stop();
             _leaseHeartbeatCts?.Cancel();
             _pcHeartbeatCts?.Cancel();
             _http.Dispose();

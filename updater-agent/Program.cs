@@ -13,9 +13,100 @@ internal static class Program
     private static string Root = "";
     private static string LogPath = "";
     private static string? RestartAfterTag;
+    private static string? ApprovedVersion;
+    private static DateTimeOffset LastReport = DateTimeOffset.MinValue;
+    private static string? LastReportedState;
+    private static readonly HttpClient TrackerHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(4) };
+
+    private static async Task ReportAsync(string state)
+    {
+        // Only report the normal per-user HVMC installation; never report arbitrary targets.
+        var parent = Path.GetDirectoryName(Root)!;
+        if (!string.Equals(Target, Path.Combine(parent, "App", "HVMC.exe"), StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            var report = new {
+                installedVersion = ReadExecutableVersion(Target)?.ToString(2),
+                agentVersion = typeof(Program).Assembly.GetName().Version!.ToString(2),
+                approvedVersion = ApprovedVersion,
+                state,
+                updatedAt = DateTimeOffset.UtcNow
+            };
+            var json = JsonSerializer.Serialize(report);
+            var temp = Path.Combine(Root, "status.json.tmp");
+            await File.WriteAllTextAsync(temp, json);
+            File.Move(temp, Path.Combine(Root, "status.json"), true);
+            if (state == "checking" || state == "installing") return;
+            if (state == LastReportedState && DateTimeOffset.UtcNow - LastReport < TimeSpan.FromMinutes(1)) return;
+            LastReport = DateTimeOffset.UtcNow;
+            LastReportedState = state;
+            using var request = await CreateTrackerRequestAsync("update-status", new {
+                report.installedVersion, report.agentVersion, report.approvedVersion, state
+            });
+            if (request is null) return;
+            using var response = await TrackerHttp.SendAsync(request);
+        }
+        catch { /* Reporting cannot prevent an update or expose authorization data. */ }
+    }
+
+    private static async Task<HttpRequestMessage?> CreateTrackerRequestAsync(string endpoint, object payload)
+    {
+        var parent = Path.GetDirectoryName(Root)!;
+        if (!string.Equals(Target, Path.Combine(parent, "App", "HVMC.exe"), StringComparison.OrdinalIgnoreCase)) return null;
+        var idFile = Path.Combine(parent, "client-id.txt");
+        if (!File.Exists(idFile)) return null;
+        var clientId = (await File.ReadAllTextAsync(idFile)).Trim();
+        if (clientId.Length != 64 || !clientId.All(Uri.IsHexDigit)) return null;
+        string? token = null;
+        foreach (var name in new[] { "device.token", "device-token.txt", "device-token.dat" })
+        {
+            var file = Path.Combine(parent, name);
+            if (!File.Exists(file)) continue;
+            var candidate = (await File.ReadAllTextAsync(file)).Trim();
+            if (candidate.Length is >= 20 and <= 512 && candidate.All(c => c >= 33 && c <= 126))
+            { token = candidate; break; }
+        }
+        if (token is null) return null;
+        var json = JsonSerializer.SerializeToElement(payload);
+        var body = new Dictionary<string, object?> { ["clientId"] = clientId };
+        foreach (var property in json.EnumerateObject()) body[property.Name] = property.Value;
+        var request = new HttpRequestMessage(HttpMethod.Post, "https://accounts.hvmc.nl/v1/launcher/pc/" + endpoint);
+        request.Headers.Add("x-hvmc-device-token", token);
+        request.Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json");
+        return request;
+    }
+
+    private static async Task<bool> CheckRequestedAsync()
+    {
+        try
+        {
+            using var request = await CreateTrackerRequestAsync("update-request", new Dictionary<string, object?>());
+            if (request is null) return false;
+            using var response = await TrackerHttp.SendAsync(request);
+            if (!response.IsSuccessStatusCode) return false;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return doc.RootElement.TryGetProperty("checkApprovedRelease", out var check) && check.ValueKind == JsonValueKind.True;
+        }
+        catch { return false; }
+    }
+
+    private static async Task WaitForCheckAsync()
+    {
+        var marker = Path.Combine(Root, "check-now.request");
+        var seconds = RestartAfterTag is null ? 300 : 5;
+        for (var elapsed = 0; elapsed < seconds; elapsed++)
+        {
+            if (File.Exists(marker)) { TryDelete(marker); return; }
+            if (elapsed % 60 == 30 && await CheckRequestedAsync()) return;
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+    }
 
     private static async Task<int> Main(string[] args)
     {
+        if (args.Contains("--self-test"))
+            return CompareReleaseVersion(new Version(3, 108), new Version(3, 99)) > 0 &&
+                   CompareReleaseVersion(new Version(3, 108), new Version(3, 108, 0, 0)) == 0 ? 0 : 1;
         // This agent replaces a Windows PE executable, not AppImages or macOS bundles.
         if (!OperatingSystem.IsWindows()) return 0;
         try
@@ -36,8 +127,8 @@ internal static class Program
             while (true)
             {
                 try { await CheckAndStageAsync(); }
-                catch (Exception ex) { Log($"Controle mislukt: {ex}"); }
-                await Task.Delay(RestartAfterTag is null ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(5));
+                catch (Exception ex) { Log($"Controle mislukt: {ex}"); await ReportAsync("error"); }
+                await WaitForCheckAsync();
             }
         }
         catch { return 1; }
@@ -67,9 +158,11 @@ internal static class Program
 
     private static async Task CheckAndStageAsync()
     {
+        await ReportAsync("checking");
         if (!File.Exists(Target))
         {
             Log("HVMC.exe nog niet gevonden; volgende controle probeert opnieuw.");
+            await ReportAsync("error");
             return;
         }
 
@@ -77,6 +170,8 @@ internal static class Program
         if (!response.IsSuccessStatusCode)
         {
             Log($"Releasecontrole HTTP {(int)response.StatusCode}.");
+            ApprovedVersion = null;
+            await ReportAsync(response.StatusCode == HttpStatusCode.NotFound ? "no_release" : "error");
             return;
         }
 
@@ -90,15 +185,18 @@ internal static class Program
             !string.Equals(tag, $"v{remote.Major}.{remote.Minor}", StringComparison.Ordinal))
         {
             Log("Accountserver gaf een ongeldige goedgekeurde versie terug.");
+            await ReportAsync("error");
             return;
         }
 
+        ApprovedVersion = remote.ToString(2);
         // v3.80 and earlier read GitHub main/version.txt, ignoring the
         // approved release. Installing them would start an endless update loop.
         if (CompareReleaseVersion(remote, new Version(3, 81)) < 0)
         {
             RestartAfterTag = null;
             Log("Legacy launcher geweigerd: centrale updatecontrole vereist v3.81 of hoger.");
+            await ReportAsync("blocked_downgrade");
             return;
         }
 
@@ -107,6 +205,7 @@ internal static class Program
         if (local is null)
         {
             Log("Geïnstalleerde launcher heeft geen leesbare bestandsversie; handmatige reparatie vereist.");
+            await ReportAsync("error");
             return;
         }
 
@@ -115,6 +214,7 @@ internal static class Program
         {
             RestartAfterTag = null;
             Log($"Launcher is actueel ({local}); geen download.");
+            await ReportAsync("current");
             TryDelete(Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe"));
             TryDelete(Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.pending.exe.version"));
             TryDelete(Path.Combine(Root, $"HVMC-{remote.Major}.{remote.Minor}.portable.exe"));
@@ -124,6 +224,7 @@ internal static class Program
         {
             RestartAfterTag = null;
             Log("Downgrade geweigerd: geen expliciete toestemming.");
+            await ReportAsync("blocked_downgrade");
             return;
         }
         if (versionComparison < 0)
@@ -158,6 +259,7 @@ internal static class Program
                 if (File.Exists(retryMarker) && DateTime.UtcNow - File.GetLastWriteTimeUtc(retryMarker) < TimeSpan.FromMinutes(30))
                 {
                     Log($"Download van {tag} tijdelijk uitgesteld na een mislukte poging.");
+                    await ReportAsync("retry");
                     return;
                 }
                 // Persist across restarts: a broken release or interrupted download
@@ -167,10 +269,12 @@ internal static class Program
                 TryDelete(marker);
                 var url = $"{ReleaseBase}{tag}/HVMC.exe";
                 Log($"Versie {local} -> {remote}: downloaden op de achtergrond.");
+                await ReportAsync("downloading");
                 using var download = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
                 if (download.StatusCode == HttpStatusCode.NotFound)
                 {
                     Log($"Releasebestand voor {tag} is nog niet beschikbaar.");
+                    await ReportAsync("retry");
                     return;
                 }
                 download.EnsureSuccessStatusCode();
@@ -189,6 +293,7 @@ internal static class Program
             }
         }
 
+        await ReportAsync("pending");
         if (IsTargetRunning())
         {
             RestartAfterTag = tag;
@@ -203,7 +308,7 @@ internal static class Program
 
         // Reconfirm the selected release after downloading, immediately before replacement.
         using var confirmation = await Http.GetAsync(ReleaseEndpoint + "?check=" + Guid.NewGuid().ToString("N"));
-        if (!confirmation.IsSuccessStatusCode) return;
+        if (!confirmation.IsSuccessStatusCode) { await ReportAsync("error"); return; }
         using var fresh = JsonDocument.Parse(await confirmation.Content.ReadAsStringAsync());
         var selected = fresh.RootElement;
         if (selected.GetProperty("sourceRef").GetString() != tag ||
@@ -212,6 +317,7 @@ internal static class Program
         {
             RestartAfterTag = null;
             Log("Geselecteerde release is gewijzigd; installatie afgebroken.");
+            await ReportAsync("checking");
             return;
         }
         // Verify even cached/staged files: a version resource alone does not establish integrity.
@@ -229,7 +335,10 @@ internal static class Program
         // The installed file may have been replaced by another installer while downloading.
         if (ReadExecutableVersion(Target) != local || File.GetLastWriteTimeUtc(Target) != localText || IsTargetRunning()) return;
         var restart = RestartAfterTag == tag;
+        await ReportAsync("installing");
+        if (ReadExecutableVersion(Target) != local || File.GetLastWriteTimeUtc(Target) != localText || IsTargetRunning()) { await ReportAsync("pending"); return; }
         ApplyUpdate(staged, remote);
+        await ReportAsync("updated");
         RestartAfterTag = null;
         if (restart && !IsTargetRunning())
         {

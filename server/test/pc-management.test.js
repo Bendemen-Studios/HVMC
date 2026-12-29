@@ -586,3 +586,57 @@ test('fleet status uses the approved release and last reported version', async (
     assert.equal(result.pcs[0].launcherUpdateStatus,'current');
   } finally { await f.close(); }
 });
+
+test('updater reports use the PC token, remain separate from launcher heartbeat, and respect organization scope', async () => {
+  const f=await createFixture();
+  try {
+    const d=await (await registerPc(f.baseUrl,'tracker-pc',await issueCode(f.baseUrl))).json();
+    const before=f.db.prepare('SELECT last_seen_at FROM pcs WHERE client_id=?').get('tracker-pc').last_seen_at;
+    const report={clientId:'tracker-pc',installedVersion:'3.108',agentVersion:'3.109',approvedVersion:'3.108',state:'current'};
+    const send=(token,body=report)=>fetch(f.baseUrl+'/v1/launcher/pc/update-status',{method:'POST',headers:{'content-type':'application/json','x-hvmc-device-token':token},body:JSON.stringify(body)});
+    assert.equal((await send('invalid')).status,403);
+    assert.equal((await send(d.deviceToken,{...report,state:'arbitrary'})).status,400);
+    assert.equal((await send(d.deviceToken)).status,200);
+    const pc=f.db.prepare('SELECT last_seen_at,launcher_version FROM pcs WHERE client_id=?').get('tracker-pc');
+    assert.equal(pc.last_seen_at,before);
+    assert.equal(pc.launcher_version,null);
+    let list=await (await fetch(f.baseUrl+'/v1/admin/pcs')).json();
+    assert.equal(list.pcs[0].agentInstalledVersion,'3.108');
+    assert.equal(list.pcs[0].agentOnline,true);
+    const org=f.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('Other school',new Date().toISOString()).lastInsertRowid;
+    const other=await (await fetch(f.baseUrl+'/v1/admin/pcs',{headers:{'x-test-role':'org_admin','x-test-org':String(org)}})).json();
+    assert.equal(other.pcs.length,0);
+    f.db.prepare('UPDATE pcs SET organization_id=? WHERE client_id=?').run(org,'tracker-pc');
+    const own=await (await fetch(f.baseUrl+'/v1/admin/pcs',{headers:{'x-test-role':'org_admin','x-test-org':String(org)}})).json();
+    assert.equal(own.pcs[0].agentVersion,'3.109');
+    f.db.prepare('UPDATE pcs SET blocked=1 WHERE client_id=?').run('tracker-pc');
+    assert.equal((await send(d.deviceToken)).status,403);
+  } finally { await f.close(); }
+});
+
+test('remote update check is scoped, only available to writers, and acknowledged once by the PC token', async () => {
+  const f=await createFixture();
+  try {
+    f.db.exec(`CREATE TABLE release_versions(id INTEGER PRIMARY KEY, version TEXT);
+      CREATE TABLE release_channels(channel TEXT, current_release_id INTEGER, allow_downgrade INTEGER);
+      INSERT INTO release_versions VALUES(1,'3.108');
+      INSERT INTO release_channels VALUES('launcher',1,0);`);
+    const d=await (await registerPc(f.baseUrl,'remote-pc',await issueCode(f.baseUrl))).json();
+    const org=Number(f.db.prepare('INSERT INTO organizations(name,created_at) VALUES(?,?)').run('School',new Date().toISOString()).lastInsertRowid);
+    f.db.prepare('UPDATE pcs SET organization_id=? WHERE id=?').run(org,d.pcId);
+    const queue=(role,organization)=>fetch(f.baseUrl+'/v1/admin/pcs/'+d.pcId+'/check-update',{method:'POST',headers:{'x-test-role':role,'x-test-org':String(organization)}});
+    const poll=token=>fetch(f.baseUrl+'/v1/launcher/pc/update-request',{method:'POST',headers:{'content-type':'application/json','x-hvmc-device-token':token},body:JSON.stringify({clientId:'remote-pc'})});
+    assert.equal((await queue('org_admin',org+1)).status,404);
+    assert.equal((await queue('org_viewer',org)).status,403);
+    assert.equal((await queue('admin',0)).status,200);
+    assert.equal((await queue('org_admin',org)).status,200);
+    assert.equal((await poll('bad')).status,403);
+    assert.deepEqual(await (await poll(d.deviceToken)).json(),{checkApprovedRelease:true});
+    assert.deepEqual(await (await poll(d.deviceToken)).json(),{checkApprovedRelease:false});
+    const rows=await (await fetch(f.baseUrl+'/v1/admin/pcs')).json();
+    assert.ok(rows.pcs[0].updateAcknowledgedAt);
+    f.db.prepare('UPDATE pcs SET blocked=1 WHERE id=?').run(d.pcId);
+    assert.equal((await queue('org_admin',org)).status,409);
+    assert.equal((await poll(d.deviceToken)).status,403);
+  } finally { await f.close(); }
+});
