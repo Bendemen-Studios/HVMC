@@ -8,6 +8,7 @@ on:
       - 'launcher-crossplatform/**'
       - 'chromeos/**'
       - 'mobile-android/**'
+      - 'amethyst/**'
       - 'mobile-ios/**'
       - '.github/workflows/mobile-release.yml'
       - 'updater-agent-crossplatform/**'

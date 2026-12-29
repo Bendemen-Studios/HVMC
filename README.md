@@ -64,7 +64,7 @@ The organization remains responsible for its PCs and authorized users, while Ben
 - ChromeOS x86_64 via Linux/Crostini (Java launcher with update agent)
 - Separate ChromeOS APK, Android APK and iOS/iPadOS companion apps (native builds pending)
 
-See [ChromeOS and mobile distribution](docs/chromeos.md). The ChromeOS Linux AppImage runs the Java launcher and account pool. Android, ChromeOS APK and iOS are separate companion apps; official mobile Minecraft still needs its own license and account.
+See [Amethyst Java mobile integration](amethyst/README.md) and [ChromeOS and mobile distribution](docs/chromeos.md). Android and Chromebook APKs and the iOS device preview now build from pinned Amethyst source with HVMC device licensing, account leases and platform-specific update checks. The ChromeOS Linux AppImage remains supported. Native builds and school device acceptance tests are required before production rollout.
 
 ### Want to use the software for your organisation?
 
