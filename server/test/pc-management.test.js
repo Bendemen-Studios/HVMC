@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import Database from 'better-sqlite3';
-import { registerPcManagement } from '../pc-management.js';
+import { registerPcManagement, launcherUpdateStatus } from '../pc-management.js';
 import { initializePcLicenses, licenseUsage } from '../pc-licenses.js';
 
 async function createFixture() {
@@ -552,4 +552,37 @@ test('production server isolates organization sessions from the central pool, in
   } finally {
     db?.close();child.kill();await new Promise(resolve=>{if(child.exitCode!==null||child.signalCode!==null)resolve();else child.once('exit',resolve);});await rm(dir,{recursive:true,force:true});
   }
+});
+
+ test('fleet tracker compares numeric versions without implying installation', () => {
+  const approved = {version:'3.108',allowDowngrade:false};
+  assert.equal(launcherUpdateStatus('3.99', approved),'behind');
+  assert.equal(launcherUpdateStatus('3.78', approved),'behind');
+  assert.equal(launcherUpdateStatus('3.108.0.0', approved),'current');
+  assert.equal(launcherUpdateStatus('3.109', approved),'ahead');
+  assert.equal(launcherUpdateStatus('3.109', {...approved,allowDowngrade:true}),'downgrade_approved');
+  assert.equal(launcherUpdateStatus('garbage', approved),'unknown');
+  assert.equal(launcherUpdateStatus('3.108', null),'no_release');
+  assert.equal(launcherUpdateStatus('3.108', approved,true),'blocked');
+});
+
+test('fleet status uses the approved release and last reported version', async () => {
+  const f = await createFixture();
+  try {
+    f.db.exec(`CREATE TABLE release_versions(id INTEGER PRIMARY KEY, version TEXT);
+      CREATE TABLE release_channels(channel TEXT, current_release_id INTEGER, allow_downgrade INTEGER);
+      INSERT INTO release_versions VALUES(1,'3.108');
+      INSERT INTO release_channels VALUES('launcher',1,0);`);
+    const code = await issueCode(f.baseUrl);
+    const r=await registerPc(f.baseUrl,'fleet-pc',code);
+    const d=await r.json();
+    const headers={'content-type':'application/json','x-hvmc-device-token':d.deviceToken};
+    await fetch(f.baseUrl+'/v1/launcher/pc/heartbeat',{method:'POST',headers,body:JSON.stringify({clientId:'fleet-pc',launcherVersion:'3.99'})});
+    let result=await (await fetch(f.baseUrl+'/v1/admin/pcs')).json();
+    assert.deepEqual(result.launcherRelease,{version:'3.108',allowDowngrade:false});
+    assert.equal(result.pcs[0].launcherUpdateStatus,'behind');
+    await fetch(f.baseUrl+'/v1/launcher/pc/heartbeat',{method:'POST',headers,body:JSON.stringify({clientId:'fleet-pc',launcherVersion:'3.108'})});
+    result=await (await fetch(f.baseUrl+'/v1/admin/pcs')).json();
+    assert.equal(result.pcs[0].launcherUpdateStatus,'current');
+  } finally { await f.close(); }
 });

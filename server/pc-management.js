@@ -14,6 +14,32 @@ function passwordHash(password) {
   return `scrypt$${N}$${r}$${p}$${salt.toString('base64')}$${derived.toString('base64')}`;
 }
 
+// Read-only fleet tracker; version reports are observations, not proof of installation.
+function launcherApproval(db) {
+  const tables = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table' AND name IN ('release_channels','release_versions')").get().n;
+  if (tables !== 2) return null;
+  const columns = db.prepare('PRAGMA table_info(release_channels)').all();
+  const flag = columns.some(c => c.name === 'allow_downgrade') ? 'c.allow_downgrade' : '0';
+  const row = db.prepare(`SELECT r.version, ${flag} AS allowDowngrade FROM release_channels c JOIN release_versions r ON r.id=c.current_release_id WHERE c.channel='launcher'`).get();
+  return row ? { version: row.version, allowDowngrade: Boolean(row.allowDowngrade) } : null;
+}
+
+export function launcherUpdateStatus(reported, approval, blocked = false) {
+  if (blocked) return 'blocked';
+  const parse = value => {
+    const m = /^(?:v)?(\d{1,3})\.(\d{1,3})(?:\.0(?:\.0)?)?$/.exec(String(value ?? '').trim());
+    return m ? [Number(m[1]), Number(m[2])] : null;
+  };
+  if (!approval) return 'no_release';
+  const target = parse(approval.version);
+  const local = parse(reported);
+  if (!target || !local) return 'unknown';
+  const delta = local[0] - target[0] || local[1] - target[1];
+  if (!delta) return 'current';
+  if (delta < 0) return 'behind';
+  return approval.allowDowngrade ? 'downgrade_approved' : 'ahead';
+}
+
 export function registerPcManagement(app, db, {
   requireAdmin,
   requirePcRead,
@@ -347,7 +373,12 @@ export function registerPcManagement(app, db, {
     const rows = db.prepare(`SELECT pcs.id,pcs.client_id,pcs.name,pcs.blocked,pcs.deleted,pcs.organization_id,organizations.name AS organization_name,pcs.last_seen_at,pcs.last_ip,pcs.os_version,pcs.launcher_version,leases.id AS lease_id,leases.expires_at,accounts.slot AS account_slot,accounts.label AS account_label,accounts.microsoft_username FROM pcs LEFT JOIN organizations ON organizations.id=pcs.organization_id LEFT JOIN leases ON leases.client_id=pcs.client_id AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=leases.account_id AND a.organization_id IS pcs.organization_id) LEFT JOIN accounts ON accounts.id=leases.account_id AND accounts.organization_id IS pcs.organization_id ${where} ORDER BY COALESCE(organizations.name,''),pcs.name`)
       .all(...(principal.role === 'admin' ? [] : [principal.organizationId]));
     const timestamp = Date.now();
-    res.json({ pcs: rows.map(row => ({ ...row, online: row.last_seen_at ? timestamp - Date.parse(row.last_seen_at) < PC_ONLINE_MS : false })) });
+    const approval = launcherApproval(db);
+    res.json({ launcherRelease: approval, pcs: rows.map(row => ({
+      ...row,
+      online: row.last_seen_at ? timestamp - Date.parse(row.last_seen_at) < PC_ONLINE_MS : false,
+      launcherUpdateStatus: launcherUpdateStatus(row.launcher_version, approval, Boolean(row.blocked))
+    })) });
   });
 
   app.patch('/v1/admin/pcs/:id', (req, res) => {
