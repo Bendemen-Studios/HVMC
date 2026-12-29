@@ -78,18 +78,21 @@ jobs:
       - name: Parse updater
         shell: pwsh
         run: |
-          $tokens = $null
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'HVMCUpdater.ps1'),
-            [ref]$tokens,
-            [ref]$errors
-          ) | Out-Null
-          if ($errors.Count -gt 0) {
-            $errors | ForEach-Object { Write-Error $_.Message }
-            throw 'HVMCUpdater.ps1 contains PowerShell syntax errors.'
+          foreach ($script in @('HVMCUpdater.ps1', 'deployment/windows/Repair-HVMC-v3.108.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $script),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error $_.Message }
+              throw "$script contains PowerShell syntax errors."
+            }
+            Write-Host "$script syntax is valid."
           }
-          Write-Host 'HVMCUpdater.ps1 syntax is valid.'
+
 
   cross-platform-agent:
     name: Native update agent (${{ matrix.os }})
