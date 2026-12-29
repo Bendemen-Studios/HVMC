@@ -14,6 +14,12 @@ import java.util.concurrent.*;
 public final class HvmcRuntime {
     private static boolean busy;
     private static volatile String secret;
+    private static volatile Lease activeLease;
+    // The upstream JVM launcher kills the game process after returning. Release first.
+    public static void releaseActiveLease() {
+        Lease lease=activeLease;
+        if(lease!=null)lease.close();
+    }
     private static String tr(String nl,String en) {
         return Locale.getDefault().getLanguage().equals("nl") ? nl : en;
     }
@@ -82,7 +88,7 @@ public final class HvmcRuntime {
             if(deviceToken.isEmpty())throw new IllegalStateException("HVMC activation required");
             Api.Reply hb=Api.request("/v1/launcher/pc/heartbeat",deviceToken,body(vault)
                 .put("osVersion",BuildConfig.PLATFORM_NAME+" "+Build.VERSION.RELEASE).put("launcherVersion",version()));
-            if(hb.status()!=200){if(hb.body().optBoolean("codeRequired")||hb.body().optBoolean("licenseRevoked"))vault.clear();throw new IllegalStateException("HVMC licence unavailable");}
+            if(hb.status()!=200){if(hb.body().optBoolean("licenseRevoked")||(hb.body().optBoolean("codeRequired")&&!hb.body().optBoolean("blocked")))vault.clear();throw new IllegalStateException("HVMC licence unavailable");}
             Api.Reply reply=Api.request("/v1/launcher/lease/acquire",deviceToken,body(vault));
             if(reply.status()!=200)throw new IllegalStateException("No HVMC Minecraft account available");
             JSONObject b=reply.body();id=b.getString("leaseId");
@@ -93,9 +99,10 @@ public final class HvmcRuntime {
                 account.xuid="";account.expiresAt=System.currentTimeMillis()+b.optLong("expiresIn",3600)*1000;
                 if(account.accessToken.isEmpty()||!account.profileId.matches("[0-9a-fA-F-]{32,36}")||!account.username.matches("[A-Za-z0-9_]{1,16}"))throw new IllegalStateException();
                 secret=account.accessToken;
-                deadline=SystemClock.elapsedRealtime()+12000;
+                deadline=0;
                 renew(); // confirm current lease + deadline before starting JVM
             } catch(Exception e){close();throw new IllegalStateException("HVMC lease invalid");}
+            activeLease=this;
             network.scheduleWithFixedDelay(()->{try{renew();}catch(Exception ignored){}},4,4,TimeUnit.SECONDS);
             watchdog.scheduleAtFixedRate(()->{if(!closed&&SystemClock.elapsedRealtime()>=deadline)terminate();},1,1,TimeUnit.SECONDS);
         }
@@ -103,17 +110,27 @@ public final class HvmcRuntime {
         void renew()throws Exception{
             long started=SystemClock.elapsedRealtime();
             Api.Reply r=Api.request("/v1/launcher/lease/heartbeat",deviceToken,leaseBody());
-            if(r.status()==403||r.status()==401){if(!closed&&deadline>0)terminate();throw new IllegalStateException();}
+            if(r.status()==403||r.status()==401){
+                // An ended Minecraft session is NOT a revoked PC licence.
+                if(r.body().optBoolean("licenseRevoked"))vault.clear();
+                if(!closed&&deadline>0)terminate();
+                throw new IllegalStateException("Minecraft session ended");
+            }
             if(r.status()!=200||!r.body().optBoolean("ok"))throw new IllegalStateException();
-            // The server minimum is 15s. Never extend from a delayed response.
-            deadline=started+12000;
+            // Use the server's actual lease duration, not a hard-coded 12-second timeout.
+            // Older servers omit this field; retain their guaranteed 15s minimum.
+            long ttl=r.body().optLong("leaseTtlSeconds",15);
+            ttl=Math.max(15,Math.min(60,ttl));
+            deadline=started+(ttl-2)*1000;
             if(SystemClock.elapsedRealtime()>=deadline)throw new IllegalStateException();
         }
         void terminate(){android.os.Process.killProcess(android.os.Process.myPid());}
-        public void close(){
-            closed=true;network.shutdownNow();watchdog.shutdownNow();
+        public synchronized void close(){
+            if(closed)return;
+            closed=true;
+            if(activeLease==this)activeLease=null;network.shutdownNow();watchdog.shutdownNow();
             try{Api.request("/v1/launcher/lease/release",deviceToken,leaseBody());}catch(Exception ignored){}
-            account.accessToken="0";secret=null;
+            account.accessToken="0"; // Keep log redaction until the game process exits.
         }
     }
 }

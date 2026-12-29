@@ -253,7 +253,30 @@ export async function rolloutLauncherUpgrade(db, version, { validate = validateG
   }).immediate();
 }
 
-export function registerReleaseManagement(app, db, { requireAdmin }) {
+// Only installers published on the centrally approved release are offered.
+const INVITE_DOWNLOADS = Object.freeze([
+  { id: 'windows', platform: 'Windows', names: ['HVMC-Setup.exe', 'HVMC-windows-x64.exe', 'HVMC.exe'] },
+  { id: 'macos-arm64', platform: 'macOS (Apple Silicon)', names: ['HVMC-macos-apple-silicon.dmg', 'HVMC-macos-apple-silicon.zip'] },
+  { id: 'macos-intel', platform: 'macOS (Intel)', names: ['HVMC-macos-intel.dmg', 'HVMC-macos-intel.zip'] },
+  { id: 'linux', platform: 'Linux (x86_64)', names: ['HVMC-linux-x86_64.AppImage'] },
+  { id: 'chromeos', platform: 'ChromeOS (Android)', names: ['HVMC-ChromeOS.apk'], checksum: true },
+  { id: 'chromeos-linux', platform: 'ChromeOS (Linux)', names: ['HVMC-chromeos-x86_64.AppImage'] },
+  { id: 'android', platform: 'Android', names: ['HVMC-Android.apk'], checksum: true },
+  { id: 'ios', platform: 'iOS / iPadOS', names: ['HVMC-iOS.ipa'], checksum: true }
+]);
+
+export function selectInviteDownloads(release, tag) {
+  if (release?.tag_name !== tag || release.draft !== false || release.prerelease !== false || !Array.isArray(release.assets))
+    throw new Error('Geen gepubliceerde stabiele release.');
+  const byName = new Map(release.assets.filter(a => a && a.state === 'uploaded' && Number.isSafeInteger(a.size) && a.size > 0).map(a => [a.name, a]));
+  return INVITE_DOWNLOADS.flatMap(platform => {
+    const name = platform.names.find(n => byName.has(n) && (!platform.checksum || byName.has(n + '.sha256')));
+    if (!name) return [];
+    return [{ id: platform.id, platform: platform.platform, filename: name, size: byName.get(name).size }];
+  });
+}
+
+export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch = globalThis.fetch }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS release_versions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -312,6 +335,60 @@ export function registerReleaseManagement(app, db, { requireAdmin }) {
     }
     release.allowDowngrade = release.allowDowngrade === 1;
     res.json(release);
+  });
+
+  // Cache the public GitHub asset manifest, not the current release selection.
+  // Never send an invite code to GitHub or proxy large installer binaries.
+  const currentDownloadRelease = () => db.prepare(`
+    SELECT r.id,r.version,r.source_ref AS sourceRef
+    FROM release_channels c JOIN release_versions r ON r.id=c.current_release_id
+    WHERE c.channel='launcher' AND r.channel='launcher' AND r.status='published'`
+  ).get();
+  const validDownloadRelease = r => r && isManagedLauncherVersion(r.version) && r.sourceRef === 'v' + r.version;
+  let cache = null, pending = null;
+  async function downloadsFor(release) {
+    const tag = release.sourceRef;
+    if (cache?.tag === tag && cache.until > Date.now()) return cache.assets;
+    if (pending?.tag === tag) return pending.promise;
+    const promise = (async () => {
+      const response = await downloadFetch('https://api.github.com/repos/' + REPO + '/releases/tags/' + encodeURIComponent(tag), {
+        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HVMC-Invite-Downloads' },
+        redirect: 'error', signal: AbortSignal.timeout(10000)
+      });
+      if (!response.ok) throw new Error('Release niet beschikbaar.');
+      const assets = selectInviteDownloads(await response.json(), tag);
+      cache = { tag, assets, until: Date.now() + 60_000 };
+      return assets;
+    })();
+    pending = { tag, promise };
+    try { return await promise; } finally { if (pending?.promise === promise) pending = null; }
+  }
+  app.get('/v1/launcher/downloads', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const release = currentDownloadRelease();
+    if (!validDownloadRelease(release)) return res.status(404).json({ error: 'Geen goedgekeurde download beschikbaar.' });
+    try {
+      const assets = await downloadsFor(release);
+      if (currentDownloadRelease()?.id !== release.id) return res.status(409).json({ error: 'De release is gewijzigd. Vernieuw de pagina.' });
+      res.json({ version: release.version, downloads: assets.map(asset => ({
+        ...asset, url: '/v1/launcher/downloads/' + encodeURIComponent(release.sourceRef) + '/' + encodeURIComponent(asset.id)
+      })) });
+    } catch { res.status(503).json({ error: 'Downloads tijdelijk niet beschikbaar.' }); }
+  });
+  app.get('/v1/launcher/downloads/:tag/:platform', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    const release = currentDownloadRelease();
+    if (!validDownloadRelease(release) || req.params.tag !== release.sourceRef)
+      return res.status(404).send('Download niet meer beschikbaar. Open de uitnodigingspagina opnieuw.');
+    try {
+      const assets = await downloadsFor(release);
+      if (currentDownloadRelease()?.id !== release.id) return res.status(409).send('Release gewijzigd. Open de uitnodigingspagina opnieuw.');
+      const asset = assets.find(item => item.id === req.params.platform);
+      if (!asset) return res.status(404).send('Download niet beschikbaar.');
+      // Construct a fixed repository asset URL; do not trust browser_download_url.
+      res.redirect(302, 'https://github.com/' + REPO + '/releases/download/' + encodeURIComponent(release.sourceRef) + '/' + encodeURIComponent(asset.filename));
+    } catch { res.status(503).send('Downloads tijdelijk niet beschikbaar.'); }
   });
 
   app.get('/v1/admin/releases', (req, res) => {

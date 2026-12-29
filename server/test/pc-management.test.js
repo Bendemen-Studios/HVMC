@@ -531,7 +531,22 @@ test('production server isolates organization sessions from the central pool, in
     }
     for(let i=0;i<10;i++) assert.equal((await heartbeat('school-pc','school-lease','device-token')).status,200);
     assert.equal((await heartbeat('school-pc','school-lease','device-token')).status,429);
-    assert.equal((await heartbeat('central-pc','central-lease','central-device')).status,200);
+    const renewed=await heartbeat('central-pc','central-lease','central-device');
+    assert.equal(renewed.status,200);
+    assert.ok((await renewed.json()).leaseTtlSeconds>=15);
+    const registrationBefore=db.prepare('SELECT device_token_hash,deleted,blocked,organization_id FROM pcs WHERE client_id=?').get('central-pc');
+    const released=await fetch(base+'/v1/launcher/lease/release',{
+      method:'POST',headers:{'content-type':'application/json','x-hvmc-device-token':'central-device'},
+      body:JSON.stringify({clientId:'central-pc',leaseId:'central-lease'})
+    });
+    assert.equal(released.status,200);
+    assert.equal(db.prepare('SELECT id FROM leases WHERE id=?').get('central-lease'),undefined);
+    assert.deepEqual(db.prepare('SELECT device_token_hash,deleted,blocked,organization_id FROM pcs WHERE client_id=?').get('central-pc'),registrationBefore);
+    const ended=await heartbeat('central-pc','central-lease','central-device');
+    assert.equal(ended.status,403);
+    const endedBody=await ended.json();assert.equal(endedBody.leaseEnded,true);assert.equal(endedBody.licenseRevoked,undefined);assert.equal(endedBody.codeRequired,undefined);
+    const stillRegistered=await fetch(base+'/v1/launcher/pc/status?clientId=central-pc',{headers:{'x-hvmc-device-token':'central-device'}});
+    assert.equal(stillRegistered.status,200);assert.equal((await stillRegistered.json()).authorized,true);
     db.prepare("UPDATE organization_admins SET active=0 WHERE username='school'").run();
     assert.equal((await fetch(base+'/v1/admin/pcs',{headers:auth})).status,401);
   } finally {

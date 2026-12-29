@@ -63,6 +63,9 @@ if a.platform!='ios':
     edit(java/'tasks/MinecraftDownloader.java','isLocalProfile = Tools.isLocalProfile(activity);','isLocalProfile = false; // HVMC lease is acquired in the separate game process.')
     edit(java/'utils/JREUtils.java','Logger.appendToLog(currStr);','Logger.appendToLog(net.kdt.pojavlaunch.HvmcRuntime.redact(currStr));')
     edit(java/'utils/JREUtils.java','System.out.println(JVMArgs);','System.out.println("HVMC: JVM arguments omitted (credentials)");')
+    # Upstream kills its JVM process before MainActivity's finally block can run.
+    # Return the borrowed account synchronously after the JVM actually exits.
+    edit(java/'utils/JREUtils.java','final int exitCode = VMLauncher.launchJVM(userArgs.toArray(new String[0]));','final int exitCode = VMLauncher.launchJVM(userArgs.toArray(new String[0]));\n        net.kdt.pojavlaunch.HvmcRuntime.releaseActiveLease();')
     # No account secret may be accidentally saved via upstream account storage.
     edit(java/'value/MinecraftAccount.java','Tools.write(outPath, Tools.GLOBAL_GSON.toJson(this));','throwIfHvmcLease();\n        Tools.write(outPath, Tools.GLOBAL_GSON.toJson(this));')
     edit(java/'value/MinecraftAccount.java','public String save(String outPath)','private void throwIfHvmcLease() throws IOException { if (isMicrosoft && "0".equals(msaRefreshToken)) throw new IOException("HVMC leased account cannot be saved"); }\n\n    public String save(String outPath)')

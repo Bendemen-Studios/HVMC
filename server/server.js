@@ -882,6 +882,7 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
         uuid: minecraft.uuid,
         minecraftAccessToken: minecraft.accessToken,
         expiresIn: minecraft.expiresIn,
+        leaseTtlSeconds: DEFAULT_LEASE_SECONDS,
         expiresAt: lease.expiresAt
       });
     } catch (err) {
@@ -910,10 +911,10 @@ app.post('/v1/launcher/lease/heartbeat', (req, res) => {
   const clientId = String(req.body?.clientId || '').slice(0, 200);
   if (!leaseId || !clientId) return res.status(400).json({ error: 'leaseId and clientId are required' });
   const lease = db.prepare('SELECT leases.* FROM leases JOIN accounts ON accounts.id=leases.account_id WHERE leases.id=? AND leases.client_id=? AND accounts.organization_id IS ?').get(leaseId, clientId, req.hvmcPc.organization_id);
-  if (!lease) return res.status(403).json({ error: 'Minecraft-sessie is niet meer actief.', blocked: true });
+  if (!lease) return res.status(403).json({ error: 'Minecraft-sessie is niet meer actief.', blocked: true, leaseEnded: true });
   const expires = new Date(Date.now() + DEFAULT_LEASE_SECONDS * 1000).toISOString();
   db.prepare('UPDATE leases SET heartbeat_at = ?, expires_at = ? WHERE id = ?').run(new Date().toISOString(), expires, leaseId);
-  res.json({ ok: true, expiresAt: expires });
+  res.json({ ok: true, expiresAt: expires, leaseTtlSeconds: DEFAULT_LEASE_SECONDS });
 });
 app.post('/v1/launcher/lease/release', (req, res) => {
   if (!launcherRateLimit(req, res)) return;

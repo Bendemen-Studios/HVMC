@@ -1,13 +1,66 @@
 <!doctype html>
-<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Cache-Control" content="no-store"><title>HVMC PC-licentie activeren</title>
-<style>body{font:16px system-ui,sans-serif;background:#f7f5ef;color:#20251f;margin:0;padding:24px}main{max-width:540px;margin:6vh auto;background:#fffdf9;border:1px solid #dfd8c8;padding:26px;border-radius:20px}img{width:50px;height:50px;object-fit:contain}h1{font-size:26px}p,li{line-height:1.55}input{font:700 24px monospace;width:100%;box-sizing:border-box;padding:12px;border:1px solid #cfc6b2;border-radius:10px;letter-spacing:3px}button{background:#e2b84b;border:0;border-radius:10px;padding:12px 16px;font-weight:700;margin-top:12px;cursor:pointer}a{color:#765311}</style></head>
-<body><main><img src="/HV.png" alt="HVMC"><h1>Activeer je PC-licentie</h1><p id="status" role="status">Open de HVMC Launcher op de computer die je wilt activeren.</p><div id="invitation" hidden><label for="code">Jouw licentiecode</label><input id="code" readonly><button id="copy">Kopieer code</button><ol><li>Start de HVMC Launcher op deze PC.</li><li>Plak de code in het autorisatiescherm.</li><li>Bevestig de activatie. Je PC is daarna gekoppeld.</li></ol><p>De uitnodiging kan maar één keer worden gebruikt. Deel de code niet met anderen.</p></div><p>Heb je de launcher nog niet? <a href="https://github.com/Bendemen-Studios/HVMC/releases">Download de HVMC Launcher</a>.</p></main>
+<html lang="nl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Cache-Control" content="no-store">
+<title>HVMC PC-licentie activeren</title>
+<style>
+*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#f7f5ef;color:#20251f;margin:0;padding:16px}main{max-width:580px;margin:3vh auto;background:#fffdf9;border:1px solid #dfd8c8;padding:26px;border-radius:20px}img{width:50px;height:50px;object-fit:contain}h1{font-size:26px;margin:14px 0}h2{font-size:20px;margin:0 0 8px}p,li{line-height:1.55}input{font:700 24px monospace;width:100%;padding:12px;border:1px solid #cfc6b2;border-radius:10px;letter-spacing:3px}button{background:#e2b84b;border:0;border-radius:10px;padding:12px 16px;font-weight:700;margin-top:12px;cursor:pointer}a{color:#765311}section{border-top:1px solid #dfd8c8;margin-top:24px;padding-top:22px}.download-list{display:grid;gap:8px}.download{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid #dfd8c8;border-radius:10px;text-decoration:none;background:#fff;color:#20251f}.download:hover,.download:focus-visible{border-color:#a47c21;background:#fbf4df}.download strong,.download small{display:block}.download small{color:#65695e;margin-top:4px;overflow-wrap:anywhere}.download-action{background:#e2b84b;padding:8px 11px;border-radius:8px;font-size:14px;font-weight:700;flex-shrink:0}.muted{color:#65695e;font-size:14px}ol{padding-left:22px}@media(max-width:420px){main{padding:18px}.download{gap:7px}.download-action{padding:8px}}
+</style>
+</head>
+<body><main>
+<img src="/HV.png" alt="HVMC"><h1>Activeer je PC-licentie</h1>
+<p id="status" role="status">Open de HVMC Launcher op het apparaat dat je wilt activeren.</p>
+<div id="invitation" hidden>
+<label for="code">Jouw licentiecode</label><input id="code" readonly><button id="copy" type="button">Kopieer code</button>
+<ol><li>Start de HVMC Launcher op dit apparaat.</li><li>Plak de code in het autorisatiescherm.</li><li>Bevestig de activatie. Je apparaat is daarna gekoppeld.</li></ol>
+<p>De uitnodiging kan maar één keer worden gebruikt. Deel de code niet met anderen.</p>
+</div>
+<section aria-labelledby="download-title">
+<h2 id="download-title">Download de HVMC Launcher</h2>
+<p id="download-status" role="status" class="muted">Downloads laden…</p>
+<div id="downloads" class="download-list"></div>
+<button id="retry" type="button" hidden>Opnieuw proberen</button>
+<p class="muted" id="download-help" hidden>Alleen bestanden van de goedgekeurde release zijn beschikbaar. Staat jouw platform er niet bij? Vraag je beheerder om hulp.</p>
+</section>
+</main>
 <script src="/i18n.js"></script><script>
+const en=window.HvmcI18n?.language==='en';
+const tr=(nl,english)=>en?english:nl;
+const $=id=>document.getElementById(id);
 const code=location.hash.slice(1).trim().toUpperCase();
 if(/^[A-Z0-9]{10}$/.test(code)){
-  document.getElementById('code').value=code;
-  document.getElementById('invitation').hidden=false;
+  $('code').value=code;$('invitation').hidden=false;
+  $('status').textContent=tr('Open de HVMC Launcher op het apparaat dat je wilt activeren.','Open the HVMC Launcher on the device you want to activate.');
   history.replaceState(null,'',location.pathname);
-  document.getElementById('copy').onclick=async()=>{try{await navigator.clipboard.writeText(code);document.getElementById('status').textContent='Code gekopieerd. Plak deze in de launcher.';}catch{document.getElementById('code').select();document.getElementById('status').textContent='Selecteer en kopieer de code handmatig.'}};
-}else{document.getElementById('status').textContent='Deze activatielink bevat geen geldige code. Vraag je beheerder om een nieuwe uitnodiging.'}
+  $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(code);$('status').textContent=tr('Code gekopieerd. Plak deze in de launcher.','Code copied. Paste it into the launcher.');}catch{$('code').select();$('status').textContent=tr('Selecteer en kopieer de code handmatig.','Select and copy the code manually.')}};
+}else{$('status').textContent=tr('Deze activatielink bevat geen geldige code. Vraag je beheerder om een nieuwe uitnodiging.','This activation link has no valid code. Ask your administrator for a new invitation.')}
+if(en){
+  $('download-title').textContent='Download the HVMC Launcher';
+  $('retry').textContent='Try again';
+  $('download-help').textContent='Only files from the approved release are available. If your platform is missing, ask your administrator for help.';
+  if(! $('invitation').hidden){
+    const steps=['Start the HVMC Launcher on this device.','Paste the code into the authorization screen.','Confirm activation. Your device is now linked.'];
+    $('invitation').querySelectorAll('li').forEach((el,i)=>el.textContent=steps[i]);
+  }
+}
+async function loadDownloads(){
+  $('downloads').replaceChildren();$('retry').hidden=true;$('download-help').hidden=true;
+  $('download-status').textContent=tr('Downloads laden…','Loading downloads…');
+  try{
+    const response=await fetch('/v1/launcher/downloads',{cache:'no-store',credentials:'omit'});
+    if(!response.ok)throw Error('unavailable');
+    const data=await response.json();
+    if(!/^\d{1,3}\.\d{1,3}$/.test(data.version)||!Array.isArray(data.downloads))throw Error('invalid');
+    for(const item of data.downloads){
+      if(!/^\/v1\/launcher\/downloads\/v\d{1,3}\.\d{1,3}\/[a-z0-9-]+$/.test(item.url))continue;
+      const link=document.createElement('a');link.className='download';link.href=item.url;link.referrerPolicy='no-referrer';
+      const info=document.createElement('span'),label=document.createElement('strong'),meta=document.createElement('small'),action=document.createElement('span');
+      label.textContent=item.platform;meta.textContent=item.filename+' · '+new Intl.NumberFormat(en?'en-GB':'nl-NL',{maximumFractionDigits:1}).format(item.size/1048576)+' MB';
+      info.append(label,meta);action.className='download-action';action.textContent='Download';link.append(info,action);$('downloads').append(link);
+    }
+    $('download-status').textContent=$('downloads').children.length?tr('Goedgekeurde versie','Approved version')+' v'+data.version:tr('Er zijn nog geen installatiebestanden beschikbaar.','No installation files are available yet.');
+    $('download-help').hidden=false;
+  }catch{$('download-status').textContent=tr('Downloads zijn tijdelijk niet beschikbaar.','Downloads are temporarily unavailable.');$('retry').hidden=false;}
+}
+$('retry').onclick=loadDownloads;loadDownloads();
 </script></body></html>
