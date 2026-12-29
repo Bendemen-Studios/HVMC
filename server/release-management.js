@@ -262,7 +262,8 @@ const INVITE_DOWNLOADS = Object.freeze([
   { id: 'chromeos', platform: 'ChromeOS (Android)', names: ['HVMC-ChromeOS.apk'], checksum: true },
   { id: 'chromeos-linux', platform: 'ChromeOS (Linux)', names: ['HVMC-chromeos-x86_64.AppImage'] },
   { id: 'android', platform: 'Android', names: ['HVMC-Android.apk'], checksum: true },
-  { id: 'ios', platform: 'iOS / iPadOS', names: ['HVMC-iOS.ipa'], checksum: true }
+  { id: 'ios', platform: 'iOS / iPadOS', names: ['HVMC-iOS.ipa'], checksum: true },
+  { id: 'ios-sideload', platform: 'iOS / iPadOS (sideload, signing & JIT required)', names: ['HVMC-iOS-sideload.ipa'], checksum: true }
 ]);
 
 export function selectInviteDownloads(release, tag) {

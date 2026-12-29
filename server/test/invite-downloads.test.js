@@ -45,3 +45,13 @@ test('invite API uses selected release only, caches asset manifest and redirects
     assert.equal(calls,2);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close()}
 });
+
+test('iOS sideload asset is explicitly labelled and only offered with its checksum',()=>{
+  const release=manifest('v3.108');
+  release.assets.push(asset('HVMC-iOS-sideload.ipa'));
+  assert.equal(selectInviteDownloads(release,'v3.108').some(x=>x.id==='ios-sideload'),false);
+  release.assets.push(asset('HVMC-iOS-sideload.ipa.sha256'));
+  const download=selectInviteDownloads(release,'v3.108').find(x=>x.id==='ios-sideload');
+  assert.equal(download.filename,'HVMC-iOS-sideload.ipa');
+  assert.match(download.platform,/signing & JIT required/);
+});
