@@ -68,8 +68,7 @@ See [Amethyst Java mobile integration](amethyst/README.md) and [ChromeOS and mob
 
 ### Want to use the software for your organisation?
 
-Mail then to info@bendemen.nl
-- (The launcher is currently only available in the dutch language we are working on english language see Launcher Features)
+See the School Launcher section on https://hvmc.nl/
 
 ### (Upcoming) Features
 
@@ -77,8 +76,8 @@ Mail then to info@bendemen.nl
 - ✅ Windows Launcher
 - ✅ Linux Launcher
 - ✅ Apple Launcher
-- ⭕ ChromeOS APK (requires production signing and device tests)
-- ⭕ Android and iOS native companion apps (build/device tests pending)
+- ✅ ChromeOS APK (requires production signing and device tests)
+- ✅ Android and iOS native companion apps (build/device tests pending)
 
 **Launcher Features**
 - ✅ Automatic Updates
@@ -89,8 +88,8 @@ Mail then to info@bendemen.nl
 - ✅ Automatic Adjustment on Graphics
 - ✅ HVMC Theming
 - ✅ App Icon
-- ⭕ English Language
-- ⭕ Language Chooser/Switcher
+- ✅ English Language
+- ✅ Language Chooser/Switcher
 
 
 **Minecraft Updates**
