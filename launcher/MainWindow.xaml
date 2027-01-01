@@ -35,6 +35,12 @@
             <TextBlock Text="Bendemen Studios" FontSize="12" Foreground="#9A907D" HorizontalAlignment="Center" />
             <TextBlock x:Name="VersionText" Text="Launcher controleren..." FontSize="11" Foreground="#AAA18F" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Width="430" Margin="0,4,0,0" />
             <TextBlock x:Name="UpdaterStatusText" Text="Updater controleren..." FontSize="11" Foreground="#746B5B" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" Margin="0,8,0,4" />
+            <StackPanel x:Name="LauncherUpdateProgressPanel" Visibility="Collapsed" Width="310" Margin="0,4,0,9">
+                <ProgressBar x:Name="LauncherUpdateProgress" Height="9" Minimum="0" Maximum="100"
+                             Foreground="#D7A62F" Background="#E5DDCA" AutomationProperties.Name="HVMC update progress" />
+                <TextBlock x:Name="LauncherUpdateProgressText" FontSize="12" TextAlignment="Center"
+                           TextWrapping="Wrap" Foreground="#746B5B" Margin="0,5,0,0" />
+            </StackPanel>
             <Button x:Name="UpdateCheckButton" Content="Updates controleren" Click="UpdateCheckButton_Click" HorizontalAlignment="Center" Padding="12,4" Background="#FFFFFF" BorderBrush="#C9B98F" />
         </StackPanel>
 

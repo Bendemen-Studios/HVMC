@@ -25,9 +25,18 @@ internal static class LauncherUpdateGate
         return Decision.UpdateRequired;
     }
 
+    internal static double? DownloadPercentage(long received, long? total) =>
+        total is > 0 ? Math.Clamp(100d * received / total.Value, 0d, 100d) : null;
+
     // Executed from the published binary by the release workflow, without
     // touching the launcher installation or reaching the account server.
     internal static bool SelfTest() =>
+        DownloadPercentage(25, 100) == 25 &&
+        DownloadPercentage(100, 100) == 100 &&
+        DownloadPercentage(120, 100) == 100 &&
+        DownloadPercentage(-1, 100) == 0 &&
+        DownloadPercentage(100, null) is null &&
+        DownloadPercentage(100, 0) is null &&
         Evaluate("3.109.0", "3.109", "v3.109", false) == Decision.Ready &&
         Evaluate("3.99.0", "3.109", "v3.109", false) == Decision.UpdateRequired &&
         Evaluate("3.110.0", "3.109", "v3.109", false) == Decision.DowngradeBlocked &&

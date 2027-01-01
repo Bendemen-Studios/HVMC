@@ -18,7 +18,7 @@ internal static class Program
     private static string? LastReportedState;
     private static readonly HttpClient TrackerHttp = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(4) };
 
-    private static async Task ReportAsync(string state)
+    private static async Task ReportAsync(string state, long? downloadedBytes = null, long? totalBytes = null, bool localOnly = false)
     {
         // Only report the normal per-user HVMC installation; never report arbitrary targets.
         var parent = Path.GetDirectoryName(Root)!;
@@ -30,13 +30,15 @@ internal static class Program
                 agentVersion = typeof(Program).Assembly.GetName().Version!.ToString(2),
                 approvedVersion = ApprovedVersion,
                 state,
+                downloadedBytes,
+                totalBytes,
                 updatedAt = DateTimeOffset.UtcNow
             };
             var json = JsonSerializer.Serialize(report);
             var temp = Path.Combine(Root, "status.json.tmp");
             await File.WriteAllTextAsync(temp, json);
             File.Move(temp, Path.Combine(Root, "status.json"), true);
-            if (state == "checking" || state == "installing") return;
+            if (localOnly || state == "checking" || state == "installing") return;
             if (state == LastReportedState && DateTimeOffset.UtcNow - LastReport < TimeSpan.FromMinutes(1)) return;
             LastReport = DateTimeOffset.UtcNow;
             LastReportedState = state;
@@ -102,11 +104,64 @@ internal static class Program
         }
     }
 
+    private static async Task<long> CopyDownloadWithProgressAsync(Stream input, Stream output, long? total,
+        Func<long, long?, Task> report, TimeSpan? interval = null)
+    {
+        long received = 0;
+        var clock = Stopwatch.StartNew();
+        var reportInterval = interval ?? TimeSpan.FromMilliseconds(750);
+        await report(received, total);
+        var buffer = new byte[128 * 1024];
+        int count;
+        while ((count = await input.ReadAsync(buffer.AsMemory())) > 0)
+        {
+            await output.WriteAsync(buffer.AsMemory(0, count));
+            received += count;
+            if (clock.Elapsed >= reportInterval)
+            {
+                await report(received, total);
+                clock.Restart();
+            }
+        }
+        await output.FlushAsync();
+        if (total.HasValue && received != total.Value)
+            throw new InvalidDataException("Onvolledige launcherdownload.");
+        await report(received, total);
+        return received;
+    }
+
+    private static async Task<bool> ProgressSelfTestAsync()
+    {
+        var data = new byte[300_000];
+        foreach (long? total in new long?[] { data.Length, null })
+        {
+            using var input = new MemoryStream(data);
+            using var output = new MemoryStream();
+            var updates = new List<(long received, long? total)>();
+            var received = await CopyDownloadWithProgressAsync(input, output, total,
+                (bytes, length) => { updates.Add((bytes, length)); return Task.CompletedTask; }, TimeSpan.Zero);
+            if (received != data.Length || output.Length != data.Length || updates.Count < 3 ||
+                updates[0] != (0L, total) || updates[^1] != ((long)data.Length, total) ||
+                updates.Zip(updates.Skip(1), (a,b) => a.received <= b.received).Any(ok => !ok))
+                return false;
+        }
+        try
+        {
+            using var input = new MemoryStream(data);
+            using var output = new MemoryStream();
+            await CopyDownloadWithProgressAsync(input, output, data.Length + 1,
+                (_, _) => Task.CompletedTask);
+            return false;
+        }
+        catch (InvalidDataException) { return true; }
+    }
+
     private static async Task<int> Main(string[] args)
     {
         if (args.Contains("--self-test"))
             return CompareReleaseVersion(new Version(3, 108), new Version(3, 99)) > 0 &&
-                   CompareReleaseVersion(new Version(3, 108), new Version(3, 108, 0, 0)) == 0 ? 0 : 1;
+                   CompareReleaseVersion(new Version(3, 108), new Version(3, 108, 0, 0)) == 0 &&
+                   await ProgressSelfTestAsync() ? 0 : 1;
         // This agent replaces a Windows PE executable, not AppImages or macOS bundles.
         if (!OperatingSystem.IsWindows()) return 0;
         try
@@ -278,9 +333,13 @@ internal static class Program
                     return;
                 }
                 download.EnsureSuccessStatusCode();
+                var totalBytes = download.Content.Headers.ContentLength;
+                long downloadedBytes;
                 await using (var input = await download.Content.ReadAsStreamAsync())
-                await using (var output = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
-                    await input.CopyToAsync(output);
+                await using (var output = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true))
+                    downloadedBytes = await CopyDownloadWithProgressAsync(input, output, totalBytes,
+                        (received, total) => ReportAsync("downloading", received, total, localOnly: true));
+                await ReportAsync("verifying", downloadedBytes, totalBytes, localOnly: true);
 
                 if (!IsValidExecutable(staged, remote))
                 {
@@ -293,6 +352,15 @@ internal static class Program
             }
         }
 
+        await ReportAsync("verifying", localOnly: true);
+        try { await VerifyChecksumAsync(tag, staged); }
+        catch
+        {
+            TryDelete(staged);
+            TryDelete(marker);
+            await File.WriteAllTextAsync(staged + ".retry", tag);
+            throw;
+        }
         await ReportAsync("pending");
         if (IsTargetRunning())
         {

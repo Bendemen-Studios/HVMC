@@ -118,7 +118,10 @@ public partial class MainWindow : Window
     private string? _requiredLauncherRelease;
     private DateTimeOffset _versionGateStartedAt;
     private Process? _minecraftProcess;
-    private readonly System.Windows.Threading.DispatcherTimer _updaterStatusTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly System.Windows.Threading.DispatcherTimer _updaterStatusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+
+    private bool _fallbackProgressActive;
+    private static string L(string nl, string en) => LauncherLanguage.IsEnglish ? en : nl;
 
     private string _statusSource = "Versie controleren...";
     private string _loadingSource = "Controleren op updates...";
@@ -140,7 +143,7 @@ public partial class MainWindow : Window
 
     private void RefreshUpdaterStatus()
     {
-        string L(string nl, string en) => LauncherLanguage.IsEnglish ? en : nl;
+        bool progressVisible = false;
         try
         {
             if (!App.IsInstalledAgentRunning())
@@ -163,6 +166,7 @@ public partial class MainWindow : Window
                 "checking" => L("Controleren", "Checking"),
                 "current" => L("Actueel", "Up to date"),
                 "downloading" => L("Downloaden", "Downloading"),
+                "verifying" => L("Bestand controleren", "Verifying file"),
                 "pending" => L("Klaar; wacht op afsluiten", "Ready; waiting for exit"),
                 "installing" => L("Installeren", "Installing"),
                 "updated" => L("Bijgewerkt", "Updated"),
@@ -172,8 +176,9 @@ public partial class MainWindow : Window
                 "error" => L("Controle mislukt", "Check failed"),
                 _ => L("Onbekend", "Unknown")
             };
-            if (DateTimeOffset.UtcNow - status.GetProperty("updatedAt").GetDateTimeOffset() > TimeSpan.FromMinutes(15))
-                label = L("Laatste status verouderd", "Last status is stale");
+            var updatedAt = status.GetProperty("updatedAt").GetDateTimeOffset();
+            var stale = DateTimeOffset.UtcNow - updatedAt > TimeSpan.FromMinutes(15);
+            if (stale) label = L("Laatste status verouderd", "Last status is stale");
             // The running launcher's version is already shown in VersionText.
             // Only display the approved release if its major/minor differs.
             var differentRelease = Version.TryParse(approved, out var approvedRelease) &&
@@ -183,6 +188,17 @@ public partial class MainWindow : Window
             UpdaterStatusText.Text = differentRelease
                 ? $"{L("Goedgekeurd", "Approved")}: v{approvedRelease!.Major}.{approvedRelease.Minor} · {label}"
                 : label;
+            if (!_fallbackProgressActive && !_playInProgress && !stale &&
+                _requiredLauncherRelease is not null && approved == _requiredLauncherRelease &&
+                state is "downloading" or "verifying" or "pending" or "installing")
+            {
+                long? total = status.TryGetProperty("totalBytes", out var totalField) &&
+                    totalField.ValueKind == JsonValueKind.Number && totalField.TryGetInt64(out var length) && length > 0 ? length : null;
+                long received = status.TryGetProperty("downloadedBytes", out var bytesField) &&
+                    bytesField.ValueKind == JsonValueKind.Number && bytesField.TryGetInt64(out var bytes) ? Math.Max(0, bytes) : 0;
+                SetLauncherUpdateProgress(state, received, total);
+                progressVisible = true;
+            }
             // Only close an idle, authorized homepage for the exact freshly
             // approved, staged release. The agent reconfirms it before replacing
             // the executable and restarts the launcher; never interrupt gameplay.
@@ -206,6 +222,43 @@ public partial class MainWindow : Window
             }
         }
         catch { UpdaterStatusText.Text = L("Updaterstatus nog niet beschikbaar", "Updater status not available yet"); }
+        finally
+        {
+            if (!progressVisible && !_fallbackProgressActive)
+                LauncherUpdateProgressPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void SetLauncherUpdateProgress(string state, long received = 0, long? total = null)
+    {
+        LauncherUpdateProgressPanel.Visibility = Visibility.Visible;
+        if (state == "downloading")
+        {
+            var percent = LauncherUpdateGate.DownloadPercentage(received, total);
+            LauncherUpdateProgress.IsIndeterminate = percent is null;
+            if (LauncherUpdateProgress.IsIndeterminate)
+            {
+                LauncherUpdateProgressText.Text = $"{L("Downloaden", "Downloading")} · {received / 1048576d:0.0} MB";
+            }
+            else
+            {
+                LauncherUpdateProgress.Value = percent!.Value;
+                LauncherUpdateProgressText.Text = $"{percent.Value:0}% · {received / 1048576d:0.0} / {total!.Value / 1048576d:0.0} MB";
+            }
+        }
+        else
+        {
+            // Verification and installation do not expose measurable byte totals.
+            LauncherUpdateProgress.IsIndeterminate = state != "pending";
+            if (state == "pending") LauncherUpdateProgress.Value = 100;
+            LauncherUpdateProgressText.Text = state switch
+            {
+                "verifying" => L("Download voltooid · bestand controleren", "Download complete · verifying file"),
+                "pending" => L("100% · update gereed, wacht op afsluiten", "100% · update ready, waiting for exit"),
+                "installing" => L("Update installeren...", "Installing update..."),
+                _ => L("Update voorbereiden...", "Preparing update...")
+            };
+        }
     }
 
     private async void UpdateCheckButton_Click(object sender, RoutedEventArgs e)
@@ -1089,6 +1142,8 @@ public partial class MainWindow : Window
         {
             if (!alreadyVerified)
             {
+                _fallbackProgressActive = true;
+                SetLauncherUpdateProgress("downloading");
                 SetLoadingText($"Nieuwe HVMC-versie {tag} gevonden. Update wordt gedownload...");
                 SetStatus($"HVMC {tag} wordt automatisch bijgewerkt...");
                 File.WriteAllText(retry, tag);
@@ -1135,6 +1190,7 @@ public partial class MainWindow : Window
                             var totalText = totalBytes.HasValue
                                 ? (totalBytes.Value / (1024d * 1024d)).ToString("N0")
                                 : "?";
+                            SetLauncherUpdateProgress("downloading", downloadedBytes, totalBytes);
                             SetStatus($"HVMC {tag} downloaden... {downloadedText} / {totalText} MB");
                             if (downloadedMb % 10 == 0)
                                 WriteLauncherLog($"HVMC {tag} downloadvoortgang: {downloadedText} / {totalText} MB.");
@@ -1145,6 +1201,7 @@ public partial class MainWindow : Window
                         throw new InvalidOperationException($"Download onvolledig: {downloadedBytes} van {totalBytes.Value} bytes ontvangen.");
                 }
 
+                SetLauncherUpdateProgress("verifying");
                 var downloaded = new FileInfo(temp);
                 if (downloaded.Length < 1_000_000)
                     throw new InvalidOperationException("De gedownloade HVMC-launcher lijkt ongeldig of te klein.");
@@ -1227,6 +1284,8 @@ public partial class MainWindow : Window
             PlayButton.IsEnabled = false;
             ExitButton.IsEnabled = false;
             SetStatus($"HVMC {tag} wordt opnieuw gestart...");
+            _fallbackProgressActive = true;
+            SetLauncherUpdateProgress("pending");
             ScheduleSilentLauncherReplacement(temp, currentExe);
             return true;
         }
@@ -1237,6 +1296,14 @@ public partial class MainWindow : Window
             ExitButton.IsEnabled = true;
             WriteLauncherLog($"Launcher-update van {tag} mislukt: {ex.Message}");
             return false;
+        }
+        finally
+        {
+            if (!_launcherUpdateScheduled)
+            {
+                _fallbackProgressActive = false;
+                LauncherUpdateProgressPanel.Visibility = Visibility.Collapsed;
+            }
         }
     }
 
