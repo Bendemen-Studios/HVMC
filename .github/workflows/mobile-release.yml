@@ -7,6 +7,10 @@ on:
         description: Existing HVMC version tag
         required: true
         type: string
+      ios_only:
+        description: Build only the iOS installer (do not replace Android or ChromeOS assets)
+        type: boolean
+        default: false
       build_signed_android:
         description: Build signed Android and ChromeOS installation candidates with existing signing secrets
         type: boolean
@@ -29,6 +33,7 @@ permissions:
 
 jobs:
   android:
+    if: github.event_name != 'workflow_dispatch' || !inputs.ios_only
     name: Amethyst Java (${{ matrix.platform }})
     runs-on: ubuntu-latest
     timeout-minutes: 120

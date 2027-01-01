@@ -9,6 +9,10 @@ on:
         description: "Existing GitHub release tag, for example v3.95"
         required: true
         type: string
+      macos_only:
+        description: Build only the macOS installers (do not replace Windows or Linux assets)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,6 +20,7 @@ permissions:
 # Each platform publishes its own assets. A macOS failure can no longer block Linux/Android.
 jobs:
   windows:
+    if: github.event_name != 'workflow_dispatch' || !inputs.macos_only
     name: Build Windows x64
     # Hosted Linux avoids leaving release assets waiting on an offline private runner.
     runs-on: ubuntu-latest
@@ -225,6 +230,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   linux:
+    if: github.event_name != 'workflow_dispatch' || !inputs.macos_only
     name: Build Linux x64 AppImage
     # Use a hosted runner so Linux and ChromeOS assets do not wait indefinitely.
     runs-on: ubuntu-latest
