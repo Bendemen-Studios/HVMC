@@ -171,3 +171,15 @@ De officiële Linux x86_64 AppImage en macOS Intel/Apple Silicon app bevatten de
 De agent volgt uitsluitend de centraal geselecteerde versie op accounts.hvmc.nl. Een downgrade vereist expliciete toestemming. Het pakket wordt gecontroleerd via de platformgebonden SHA-256-checksum; releases zonder checksum worden niet automatisch geïnstalleerd. Zodra de launcher gesloten is, wordt het pakket vervangen met herstelkopie; als de update tijdens gebruik werd aangeboden, start HVMC opnieuw. Licenties, client-ID, taal en Minecraft-bestanden blijven buiten het updatepakket.
 
 De ChromeOS Linux-agent kiest het eigen ChromeOS-releasebestand en start opnieuw in FUSE-vrije extractiemodus. De afzonderlijke Chromebook- en Android-APK’s hebben een eigen updatecontrole; iOS gebruikt App Store/TestFlight of schoolbeheer. Windows behoudt de bestaande Windows Update Agent.
+
+## GitHub Actions workflow overview
+
+- `build-launcher.yml`: builds the main Windows release and dispatches native desktop and Amethyst mobile builds for the exact published tag.
+- `cross-platform-release.yml`: publishes tagged Windows cross-platform, macOS and Linux packages.
+- `mobile-release.yml`: builds the Android, ChromeOS and iOS mobile packages for the selected tag; also provides mobile pull-request previews.
+- `quality.yml`: automated account-pool, launcher and updater checks.
+- `cross-platform-launcher.yml`: additional desktop pull-request/manual diagnostics, including Linux ARM64 and the Linux runtime smoke test; no duplicate builds on every main push.
+- `sync-performance-mods.yml`: maintains the content index for the approved modpack system.
+- `update-hvmc-26.3-mods.yml`: explicit Minecraft 26.3 modpack maintenance.
+
+The legacy single-package Android release-candidate workflow and old Chromebook preview CI jobs have been retired. Building or publishing a GitHub release does not change the account pool's approved version.
