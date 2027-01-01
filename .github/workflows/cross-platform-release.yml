@@ -17,15 +17,15 @@ permissions:
 jobs:
   windows:
     name: Build Windows x64
-    # Cross-publish Windows x64 from the Linux self-hosted host.
-    runs-on: [self-hosted, Linux, X64]
+    # Hosted Linux avoids leaving release assets waiting on an offline private runner.
+    runs-on: ubuntu-latest
     steps:
       - name: Resolve release tag
         id: release
         shell: bash
         env:
           EVENT_TAG: ${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: ${{ inputs.release_tag || 'v3.95' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
           TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
@@ -38,7 +38,9 @@ jobs:
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: test "$(tr -d '[:space:]' < version.txt)" = "${TAG#v}"
-      # Use the system-wide .NET 10 SDK installed on the self-hosted Linux runner.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Publish
         shell: bash
         run: |
@@ -49,6 +51,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
+          fail_on_unmatched_files: true
           files: |
             HVMC-windows-x64.exe
             HVMC-windows-x64.exe.sha256
@@ -64,7 +67,7 @@ jobs:
         shell: bash
         env:
           EVENT_TAG: ${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: ${{ inputs.release_tag || 'v3.95' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
           TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
@@ -148,7 +151,7 @@ jobs:
         shell: bash
         env:
           EVENT_TAG: ${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: ${{ inputs.release_tag || 'v3.95' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
           TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
@@ -207,15 +210,15 @@ jobs:
 
   linux:
     name: Build Linux x64 AppImage
-    # Build Linux x64 on the HVMC self-hosted runner; only macOS uses GitHub-hosted runners.
-    runs-on: [self-hosted, Linux, X64]
+    # Use a hosted runner so Linux and ChromeOS assets do not wait indefinitely.
+    runs-on: ubuntu-latest
     steps:
       - name: Resolve release tag
         id: release
         shell: bash
         env:
           EVENT_TAG: ${{ github.event.release.tag_name || '' }}
-          INPUT_TAG: ${{ inputs.release_tag || 'v3.95' }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
         run: |
           TAG="${EVENT_TAG:-$INPUT_TAG}"
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+$ ]] || { echo "Invalid release tag: $TAG"; exit 1; }
@@ -228,7 +231,9 @@ jobs:
         env:
           TAG: ${{ steps.release.outputs.tag }}
         run: test "$(tr -d '[:space:]' < version.txt)" = "${TAG#v}"
-      # Use the system-wide .NET 10 SDK installed on the self-hosted Linux runner.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
       - name: Publish and package AppImage
         shell: bash
         run: |
@@ -276,6 +281,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
+          fail_on_unmatched_files: true
           files: |
             HVMC-linux-x86_64.AppImage
             HVMC-linux-x86_64.AppImage.sha256

@@ -20,7 +20,7 @@
 <p id="download-status" role="status" class="muted">Downloads laden…</p>
 <div id="downloads" class="download-list"></div>
 <button id="retry" type="button" hidden>Opnieuw proberen</button>
-<p class="muted" id="download-help" hidden>Alleen bestanden van de goedgekeurde release zijn beschikbaar. Staat jouw platform er niet bij? Vraag je beheerder om hulp.</p>
+<p class="muted" id="download-help" hidden>Alleen bestanden van de goedgekeurde release zijn beschikbaar. Ontbreekt jouw platform? De build kan nog bezig zijn. Vernieuw de downloads of vraag je beheerder om hulp.</p>
 </section>
 </main>
 <script src="/i18n.js"></script><script>
@@ -37,7 +37,7 @@ if(/^[A-Z0-9]{10}$/.test(code)){
 if(en){
   $('download-title').textContent='Download the HVMC Launcher';
   $('retry').textContent='Try again';
-  $('download-help').textContent='Only files from the approved release are available. If your platform is missing, ask your administrator for help.';
+  $('download-help').textContent='Only files from the approved release are available. Missing your platform? Its build may still be running. Refresh downloads or ask your administrator for help.';
   if(! $('invitation').hidden){
     const steps=['Start the HVMC Launcher on this device.','Paste the code into the authorization screen.','Confirm activation. Your device is now linked.'];
     $('invitation').querySelectorAll('li').forEach((el,i)=>el.textContent=steps[i]);
@@ -60,7 +60,8 @@ async function loadDownloads(){
     }
     $('download-status').textContent=$('downloads').children.length?tr('Goedgekeurde versie','Approved version')+' v'+data.version:tr('Er zijn nog geen installatiebestanden beschikbaar.','No installation files are available yet.');
     $('download-help').hidden=false;
-  }catch{$('download-status').textContent=tr('Downloads zijn tijdelijk niet beschikbaar.','Downloads are temporarily unavailable.');$('retry').hidden=false;}
+    $('retry').textContent=tr('Downloads vernieuwen','Refresh downloads');$('retry').hidden=false;
+  }catch{$('retry').textContent=tr('Opnieuw proberen','Try again');$('download-status').textContent=tr('Downloads zijn tijdelijk niet beschikbaar.','Downloads are temporarily unavailable.');$('retry').hidden=false;}
 }
 $('retry').onclick=loadDownloads;loadDownloads();
 </script></body></html>

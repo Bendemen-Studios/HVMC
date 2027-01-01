@@ -94,3 +94,14 @@ test('central admin can explicitly re-pin already published v3.110 without selec
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM release_versions").get().n,1);
   }finally{globalThis.fetch=nativeFetch;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}
 });
+
+
+test('all production installer variants are available through the approved invitation release',()=>{
+  const tag='v3.114';
+  const filenames=['HVMC-Setup.exe','HVMC-windows-x64.exe','HVMC-macos-apple-silicon.dmg','HVMC-macos-intel.zip','HVMC-linux-x86_64.AppImage','HVMC-chromeos-x86_64.AppImage','HVMC-ChromeOS.apk','HVMC-ChromeOS.apk.sha256','HVMC-Android.apk','HVMC-Android.apk.sha256','HVMC-iOS-sideload.ipa','HVMC-iOS-sideload.ipa.sha256'];
+  const release={tag_name:tag,draft:false,prerelease:false,assets:filenames.map(name=>asset(name))};
+  const selected=selectInviteDownloads(release,tag);
+  assert.deepEqual(selected.map(item=>item.id),['windows','macos-arm64','macos-intel','linux','chromeos','chromeos-linux','android','ios-sideload']);
+  assert.equal(selected.find(item=>item.id==='macos-intel').filename,'HVMC-macos-intel.zip');
+  assert.throws(()=>selectInviteDownloads(release,'v3.115'));
+});

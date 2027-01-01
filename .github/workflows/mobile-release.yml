@@ -63,7 +63,20 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          # Gradle runs on 21; MioLibPatcher requests a Java 8 compiler.
+          # setup-java sets JAVA_HOME to the last installed JDK.
+          java-version: |
+            8
+            21
+      - name: Register both Java toolchains for Gradle
+        working-directory: upstream
+        shell: bash
+        run: |
+          test -x "$JAVA_HOME_8_X64/bin/javac"
+          test -x "$JAVA_HOME_21_X64/bin/javac"
+          "$JAVA_HOME_8_X64/bin/javac" -version
+          "$JAVA_HOME_21_X64/bin/javac" -version
+          printf '\norg.gradle.java.installations.fromEnv=JAVA_HOME_8_X64,JAVA_HOME_21_X64\n' >> gradle.properties
       - name: Install exact Android SDK components using runner SDK
         shell: bash
         run: |
