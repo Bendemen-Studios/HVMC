@@ -10,6 +10,7 @@ import { recoverRecentLeasesAfterRestart } from './lease-recovery.js';
 import { accountOrganizationPredicate } from './account-scope.js';
 import { registerReleaseManagement } from './release-management.js';
 import { registerPasswordReset } from './password-reset.js';
+import { initializeMicrosoftLinkState, refreshError, persistMicrosoftRefresh, markMicrosoftRelinkRequired } from './microsoft-link-state.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -153,6 +154,7 @@ db.exec(`
 `);
 try { db.exec('ALTER TABLE accounts ADD COLUMN microsoft_username TEXT'); } catch {}
 try { db.exec('ALTER TABLE accounts ADD COLUMN microsoft_refresh_token_enc TEXT'); } catch {}
+initializeMicrosoftLinkState(db);
 
 const initialized = db.prepare("SELECT value FROM pool_meta WHERE key = 'initialized'").get();
 if (!initialized) {
@@ -502,7 +504,7 @@ async function refreshMicrosoftAccessToken(refreshToken, signal) {
     body: new URLSearchParams({ client_id: MICROSOFT_CLIENT_ID, grant_type: 'refresh_token', refresh_token: refreshToken, scope: MS_SCOPE })
   });
   const data = await readJsonResponse(response, 'Microsoft refresh token exchange');
-  if (!response.ok || !data.access_token) throw new Error(data.error_description || data.error || 'Microsoft refresh failed');
+  if (!response.ok || !data.access_token) throw refreshError(data, response.status);
   return data;
 }
 async function minecraftSessionFromMicrosoftAccessToken(accessToken, signal) {
@@ -662,14 +664,16 @@ app.post('/v1/admin/accounts/:id/link/start', async (req, res) => {
   const account = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id);
   if (!account) return res.status(404).json({ error: 'Account niet gevonden.' });
   if (db.prepare('SELECT 1 FROM leases WHERE account_id = ?').get(id)) return res.status(409).json({ error: 'Geef het account eerst vrij.' });
-  db.prepare('DELETE FROM link_attempts WHERE account_id = ?').run(id);
   try {
     const device = await microsoftDeviceStart();
     const attemptId = crypto.randomUUID();
     const intervalSeconds = Math.max(Number(device.interval || 5), 5);
     const expiresAt = new Date(Date.now() + Number(device.expires_in || 900) * 1000).toISOString();
-    db.prepare('INSERT INTO link_attempts (attempt_id,account_id,device_code_enc,interval_seconds,next_poll_at,expires_at,created_at) VALUES (?,?,?,?,?,?,?)')
-      .run(attemptId, id, encryptSecret(String(device.device_code)), intervalSeconds, new Date().toISOString(), expiresAt, new Date().toISOString());
+    db.transaction(() => {
+      db.prepare('DELETE FROM link_attempts WHERE account_id=?').run(id);
+      db.prepare('INSERT INTO link_attempts (attempt_id,account_id,device_code_enc,interval_seconds,next_poll_at,expires_at,created_at) VALUES (?,?,?,?,?,?,?)')
+        .run(attemptId,id,encryptSecret(String(device.device_code)),intervalSeconds,new Date().toISOString(),expiresAt,new Date().toISOString());
+    }).immediate();
     res.json({ ok: true, attemptId, verificationUri: device.verification_uri || device.verification_url || 'https://microsoft.com/devicelogin', userCode: device.user_code, message: device.message || 'Open Microsoft login and enter the code.', expiresIn: Number(device.expires_in || 900) });
   } catch (err) { res.status(502).json({ error: err.message || 'Microsoft-login kon niet worden gestart.' }); }
 });
@@ -686,6 +690,11 @@ app.post('/v1/admin/accounts/:id/link/poll', async (req, res) => {
   }
   const nextPollAtMs = Date.parse(attempt.next_poll_at);
   if (Number.isFinite(nextPollAtMs) && Date.now() < nextPollAtMs) return res.json({ state: 'pending' });
+  // Reserve the poll interval before awaiting Microsoft, avoiding concurrent
+  // polls for one device code from multiple tabs.
+  const next = new Date(Date.now() + Number(attempt.interval_seconds || 5) * 1000).toISOString();
+  if (!db.prepare('UPDATE link_attempts SET next_poll_at=? WHERE attempt_id=? AND next_poll_at=?').run(next,attemptId,attempt.next_poll_at).changes)
+    return res.json({state:'pending'});
   try {
     const deviceCode = decryptSecret(attempt.device_code_enc);
     const result = await microsoftDevicePoll(deviceCode);
@@ -709,7 +718,15 @@ app.post('/v1/admin/accounts/:id/link/poll', async (req, res) => {
     if (owner) { db.prepare('DELETE FROM link_attempts WHERE attempt_id = ?').run(attemptId); return res.status(409).json({ state: 'conflict', error: `Dit Microsoft-account is al gekoppeld aan ${owner.label}.` }); }
     const refreshToken = String(result.data.refresh_token || '');
     if (!refreshToken) throw new Error('Microsoft gaf geen refresh-token terug; controleer of offline_access is toegestaan.');
-    db.prepare('UPDATE accounts SET microsoft_oid = ?, microsoft_username = ?, microsoft_refresh_token_enc = ? WHERE id = ?').run(oid, username || null, encryptSecret(refreshToken), id);
+    const saved = db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM link_attempts WHERE attempt_id=? AND account_id=? AND expires_at>?').get(attemptId,id,new Date().toISOString()) ||
+          db.prepare('SELECT 1 FROM leases WHERE account_id=?').get(id)) return false;
+      const result = db.prepare('UPDATE accounts SET microsoft_oid=?,microsoft_username=?,microsoft_refresh_token_enc=?,microsoft_relink_required=0,microsoft_token_updated_at=? WHERE id=?')
+        .run(oid, username || null, encryptSecret(refreshToken), new Date().toISOString(), id);
+      db.prepare('DELETE FROM link_attempts WHERE attempt_id=?').run(attemptId);
+      return result.changes === 1;
+    }).immediate();
+    if (!saved) return res.status(409).json({state:'conflict',error:'Account gewijzigd of inmiddels bezet; probeer opnieuw.'});
     db.prepare('DELETE FROM link_attempts WHERE attempt_id = ?').run(attemptId);
     res.json({ state: 'complete', account: { id, microsoftOid: oid, microsoftUsername: username } });
   } catch (err) {
@@ -726,7 +743,7 @@ app.get('/v1/admin/organization/accounts', (req, res) => {
     return res.status(403).json({ error: 'Geen toegang tot deze beheerfunctie.' });
   cleanupExpired();
   const accounts = db.prepare(`SELECT a.id,a.organization_id,a.slot,a.label,a.enabled,a.microsoft_username,
-    CASE WHEN a.microsoft_oid IS NULL THEN 0 ELSE 1 END AS linked,
+    CASE WHEN a.microsoft_oid IS NULL THEN 0 ELSE 1 END AS linked,a.microsoft_relink_required,
     EXISTS(SELECT 1 FROM leases l WHERE l.account_id=a.id) AS busy
     FROM accounts a WHERE a.organization_id=? ORDER BY a.id`).all(org);
   res.setHeader('Cache-Control', 'no-store');
@@ -736,7 +753,7 @@ app.get('/v1/admin/organization/accounts', (req, res) => {
 app.get('/v1/status', (req, res) => {
   if (!requireAdmin(req, res)) return;
   cleanupExpired();
-  const rows = db.prepare(`SELECT accounts.id,accounts.slot,accounts.label,accounts.enabled,accounts.microsoft_oid,accounts.microsoft_username,accounts.organization_id,organizations.name AS organization_name,
+  const rows = db.prepare(`SELECT accounts.id,accounts.slot,accounts.label,accounts.enabled,accounts.microsoft_oid,accounts.microsoft_username,accounts.microsoft_relink_required,accounts.microsoft_token_updated_at,accounts.organization_id,organizations.name AS organization_name,
     CASE WHEN leases.id IS NULL THEN 0 ELSE 1 END AS busy,leases.client_id,leases.expires_at
     FROM accounts LEFT JOIN organizations ON organizations.id=accounts.organization_id LEFT JOIN leases ON leases.account_id = accounts.id ORDER BY accounts.id`).all();
   res.json({ accounts: rows });
@@ -781,7 +798,10 @@ app.delete('/v1/admin/accounts/:id', (req, res) => {
 app.post('/v1/admin/accounts/:id/unlink', (req, res) => {
   if (!requireAdmin(req, res)) return;
   const id = Number(req.params.id);
-  const info = db.prepare('UPDATE accounts SET microsoft_oid = NULL, microsoft_username = NULL, microsoft_refresh_token_enc = NULL WHERE id = ?').run(id);
+  const info = db.transaction(() => {
+    db.prepare('DELETE FROM link_attempts WHERE account_id=?').run(id);
+    return db.prepare('UPDATE accounts SET microsoft_oid=NULL,microsoft_username=NULL,microsoft_refresh_token_enc=NULL,microsoft_relink_required=0,microsoft_token_updated_at=NULL WHERE id=?').run(id);
+  }).immediate();
   if (!info.changes) return res.status(404).json({ error: 'Account niet gevonden.' });
   res.json({ ok: true });
 });
@@ -814,6 +834,7 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
             AND accounts.enabled = 1
             AND accounts.microsoft_oid IS NOT NULL
             AND accounts.microsoft_refresh_token_enc IS NOT NULL
+            AND accounts.microsoft_relink_required = 0
             AND NOT EXISTS (SELECT 1 FROM leases WHERE leases.account_id = accounts.id)
           ORDER BY accounts.id`).all(...scope.params);
         const account = accounts.find(item => !skippedAccountIds.has(item.id));
@@ -847,10 +868,13 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
       return res.status(409).json({ error: 'Geen vrij gekoppeld Minecraft-account beschikbaar.' });
     }
 
+    let currentEncrypted = lease.encryptedRefreshToken;
     try {
-      const refreshToken = decryptSecret(lease.encryptedRefreshToken);
+      const refreshToken = decryptSecret(currentEncrypted);
       const signal = AbortSignal.timeout(90_000);
       const token = await refreshMicrosoftAccessToken(refreshToken, signal);
+      currentEncrypted = persistMicrosoftRefresh(db, lease.accountId, currentEncrypted, token.refresh_token, encryptSecret);
+      if (currentEncrypted === null) throw new Error('Microsoft-account gewijzigd tijdens vernieuwen.');
       const minecraft = await minecraftSessionFromMicrosoftAccessToken(token.access_token, signal);
       const active = db.transaction(() => {
         const now = new Date();
@@ -858,14 +882,10 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
           JOIN pcs ON pcs.client_id=leases.client_id JOIN accounts ON accounts.id=leases.account_id
           WHERE leases.id=? AND leases.expires_at>? AND pcs.deleted=0 AND pcs.blocked=0
             AND pcs.device_token_hash=? AND accounts.enabled=1 AND pcs.organization_id IS accounts.organization_id
-            AND accounts.microsoft_refresh_token_enc=?`).get(lease.leaseId, now.toISOString(), req.hvmcPc.device_token_hash, lease.encryptedRefreshToken);
+            AND accounts.microsoft_relink_required=0 AND accounts.microsoft_refresh_token_enc=?`).get(lease.leaseId, now.toISOString(), req.hvmcPc.device_token_hash, currentEncrypted);
         if (!valid) {
           db.prepare('DELETE FROM leases WHERE id=?').run(lease.leaseId);
           return false;
-        }
-        if (token.refresh_token) {
-          db.prepare('UPDATE accounts SET microsoft_refresh_token_enc=? WHERE id=?')
-            .run(encryptSecret(token.refresh_token), lease.accountId);
         }
         lease.expiresAt = new Date(now.getTime() + DEFAULT_LEASE_SECONDS * 1000).toISOString();
         db.prepare('UPDATE leases SET heartbeat_at=?,expires_at=? WHERE id=?')
@@ -890,13 +910,9 @@ app.post('/v1/launcher/lease/acquire', async (req, res) => {
       skippedAccountIds.add(lease.accountId);
       failures.push({ accountId: lease.accountId, message: err.message || 'authentication failed' });
 
-      // AADSTS70000/invalid_grant means the stored Microsoft refresh token is
-      // no longer usable. Clear that link so this account is automatically
-      // skipped on future launches until it is linked again in the dashboard.
-      if (/AADSTS70000|AADSTS70008|AADSTS700082|AADSTS700084|AADSTS70043|invalid_grant/i.test(String(err.message || ''))) {
-        db.prepare('UPDATE accounts SET microsoft_oid = NULL, microsoft_username = NULL, microsoft_refresh_token_enc = NULL WHERE id = ? AND microsoft_refresh_token_enc = ?')
-          .run(lease.accountId, lease.encryptedRefreshToken);
-      }
+      // Preserve the account identity and encrypted credential; only mark a
+      // definitive Microsoft OAuth rejection (not downstream game failures).
+      if (currentEncrypted !== null) markMicrosoftRelinkRequired(db, lease.accountId, currentEncrypted, err);
 
       // Do not expose the failing account's Microsoft error to the launcher.
       // Try the next free account instead.

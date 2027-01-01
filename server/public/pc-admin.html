@@ -73,7 +73,7 @@ function renderOwnAccounts(accounts){
   msg.textContent=rows.length?HvmcI18n.t('Aantal accounts')+': '+rows.length:HvmcI18n.t('Geen Minecraft-accounts toegewezen.');
   for(const a of rows){
     const tr=document.createElement('tr');
-    for(const [index,value] of [a.label,a.slot,a.microsoft_username||'—',HvmcI18n.t(!a.enabled?'Uitgeschakeld':!a.linked?'Niet gekoppeld':a.busy?'Bezet':'Beschikbaar')].entries()){
+    for(const [index,value] of [a.label,a.slot,a.microsoft_username||'—',HvmcI18n.t(!a.enabled?'Uitgeschakeld':!a.linked?'Niet gekoppeld':a.microsoft_relink_required?'Opnieuw koppelen vereist':a.busy?'Bezet':'Beschikbaar')].entries()){
       const td=document.createElement('td');td.textContent=value; if(index<3)td.setAttribute('translate','no');tr.append(td);
     }
     body.append(tr);

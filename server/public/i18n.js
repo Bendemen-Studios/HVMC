@@ -184,6 +184,7 @@ Sessiecontrole tijdelijk niet beschikbaar. Probeer opnieuw in te loggen.|Session
 Accountorganisatie|Account organization
 Naam wijzigen|Rename
 Opnieuw koppelen|Relink
+Opnieuw koppelen vereist|Reconnection required
 Microsoft koppelen|Link Microsoft
 Loskoppelen|Unlink
 Geen actieve lease.|No active lease.

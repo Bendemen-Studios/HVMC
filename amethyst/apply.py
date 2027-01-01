@@ -36,6 +36,13 @@ if a.platform!='ios':
     edit(gradle,'versionName getVersionName()',f'versionName "{a.version}"\n        buildConfigField "String", "PLATFORM_NAME", \'"{platform}"\'\n        buildConfigField "String", "RELEASE_ASSET", \'"{asset}"\'')
     edit(gradle,'minSdkVersion 21','minSdkVersion 26')
     edit(gradle,"JavaVersion.VERSION_1_8","JavaVersion.VERSION_17",2)
+    # The current Android SDK exposes CriticalNative in its Java system
+    # module. Amethyst's pre-API-34 dummy annotation duplicates that package
+    # with Java 17 module checks. Use the platform annotation instead.
+    critical=s/base/'src/main/java/dalvik/annotation/optimization/CriticalNative.java'
+    if not critical.is_file() or 'public @interface CriticalNative' not in critical.read_text():
+        raise SystemExit('Unexpected upstream CriticalNative compatibility stub')
+    critical.unlink()
     edit(gradle,"applicationIdSuffix '.debug'","applicationIdSuffix '.preview'")
     f=s/gradle;t=f.read_text().replace('org.angelauramc.amethyst.debug',app+'.preview').replace('org.angelauramc.amethyst.scoped',app+'.scoped').replace("'org.angelauramc.amethyst'",repr(app)).replace('"Amethyst (Debug)"','"HVMC (Amethyst Preview)"').replace('"Amethyst"','"HVMC (Amethyst)"')
     t=t.replace('storeFile file("aamc_upload.jks")','storeFile file(System.getenv("HVMC_ANDROID_KEYSTORE") ?: "aamc_upload.jks")').replace('keyAlias "android_github_release"','keyAlias System.getenv("HVMC_ANDROID_KEY_ALIAS") ?: "android_github_release"')

@@ -7,7 +7,7 @@ import android.os.Build;
 import androidx.core.content.FileProvider;
 import java.net.*;
 import java.io.*;
-import java.security.*;
+import java.security.MessageDigest;
 import java.util.*;
 import org.json.JSONObject;
 
