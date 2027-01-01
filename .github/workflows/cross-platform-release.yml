@@ -125,12 +125,17 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-intel.zip
           test -s HVMC-macos-intel.zip
           shasum -a 256 HVMC-macos-intel.zip > HVMC-macos-intel.zip.sha256
-          # DMG is a convenience installer. Do not fail the whole Intel build if
-          # hdiutil exhausts the limited temporary disk space on a standard runner.
-          if ! hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-intel.dmg; then
-            echo "::warning::Intel DMG creation failed; publishing the ZIP package instead."
+          # A transient DiskImages service failure must not publish a partial DMG.
+          for attempt in 1 2 3 4; do
             rm -f HVMC-macos-intel.dmg
-          fi
+            if hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-intel.dmg && hdiutil verify HVMC-macos-intel.dmg; then
+              break
+            fi
+            rm -f HVMC-macos-intel.dmg
+            if [[ "$attempt" != 4 ]]; then sleep 15; fi
+          done
+          test -s HVMC-macos-intel.dmg
+          hdiutil verify HVMC-macos-intel.dmg
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release.outputs.tag }}
@@ -138,7 +143,7 @@ jobs:
             HVMC-macos-intel.dmg
             HVMC-macos-intel.zip
             HVMC-macos-intel.zip.sha256
-          fail_on_unmatched_files: false
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
@@ -195,7 +200,17 @@ jobs:
             <key>CFBundleShortVersionString</key><string>$VERSION</string>
           </dict></plist>
           EOF
-          hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-apple-silicon.dmg
+          # A transient DiskImages service failure must not publish a partial DMG.
+          for attempt in 1 2 3 4; do
+            rm -f HVMC-macos-apple-silicon.dmg
+            if hdiutil create -volname "HVMC" -srcfolder "$APP" -ov -format UDZO HVMC-macos-apple-silicon.dmg && hdiutil verify HVMC-macos-apple-silicon.dmg; then
+              break
+            fi
+            rm -f HVMC-macos-apple-silicon.dmg
+            if [[ "$attempt" != 4 ]]; then sleep 15; fi
+          done
+          test -s HVMC-macos-apple-silicon.dmg
+          hdiutil verify HVMC-macos-apple-silicon.dmg
           ditto -c -k --sequesterRsrc --keepParent "$APP" HVMC-macos-apple-silicon.zip
           shasum -a 256 HVMC-macos-apple-silicon.zip > HVMC-macos-apple-silicon.zip.sha256
       - uses: softprops/action-gh-release@v2
@@ -205,6 +220,7 @@ jobs:
             HVMC-macos-apple-silicon.dmg
             HVMC-macos-apple-silicon.zip
             HVMC-macos-apple-silicon.zip.sha256
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
