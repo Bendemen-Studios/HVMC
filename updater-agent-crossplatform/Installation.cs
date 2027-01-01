@@ -7,6 +7,18 @@ using System.Xml.Linq;
 // Shared by the launcher and the agent. State is isolated per installation path.
 internal static class Installation
 {
+    internal sealed record UpdateProgress(string Phase, string Version, long Bytes, long Total, DateTimeOffset UpdatedAt);
+    internal static void ReportProgress(string root, string phase, string version = "", long bytes = 0, long total = -1)
+    {
+        try { WriteAtomic(Path.Combine(root, "progress.json"), JsonSerializer.Serialize(new UpdateProgress(phase, version, bytes, total, DateTimeOffset.UtcNow))); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+    internal static UpdateProgress? ReadProgress(string root)
+    {
+        try { return JsonSerializer.Deserialize<UpdateProgress>(File.ReadAllText(Path.Combine(root, "progress.json"))); }
+        catch { return null; }
+    }
     internal sealed record InstalledVersion(string Version, long Size, long Modified);
     internal static string? Target()
     {

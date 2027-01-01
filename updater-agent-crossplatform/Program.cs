@@ -40,7 +40,7 @@ internal static class Program
             while (true)
             {
                 try { await CheckAsync(); }
-                catch (Exception ex) { Log("Updatecontrole mislukt: " + ex.Message); }
+                catch (Exception ex) { Installation.ReportProgress(Root, "error"); Log("Updatecontrole mislukt: " + ex.Message); }
                 await Task.Delay(RestartAfterTag == null ? TimeSpan.FromMinutes(5) : TimeSpan.FromSeconds(10));
             }
         }
@@ -167,10 +167,11 @@ internal static class Program
             }
             return;
         }
+        Installation.ReportProgress(Root, "checking");
         var local = Installation.ReadVersion(Target, Root);
         if (local == null) { Log("Onbekende geïnstalleerde versie. Start de launcher eenmaal."); return; }
         var approved = await Selected();
-        if (approved == null || !Allowed(local, approved)) { RestartAfterTag = null; return; }
+        if (approved == null || !Allowed(local, approved)) { RestartAfterTag = null; Installation.ReportProgress(Root, approved == null ? "unavailable" : "idle"); return; }
         if (RestartAfterTag != approved.Tag) RestartAfterTag = null;
         if (IsRunning()) RestartAfterTag = approved.Tag;
         var asset = Asset();
@@ -184,16 +185,17 @@ internal static class Program
         if (File.Exists(applied) && File.ReadAllText(applied) == selectionKey && DateTime.UtcNow - File.GetLastWriteTimeUtc(applied) < TimeSpan.FromHours(6))
         {
             RestartAfterTag = null;
+            Installation.ReportProgress(Root, "error", approved.Tag);
             Log("Herhaalde installatie van dezelfde release uitgesteld.");
             return;
         }
         // Require an official checksum before downloading. A missing platform
         // asset is normal while the platform-specific build is still running.
         var expected = await Checksum(approved.Tag, asset);
-        if (expected == null) { RestartAfterTag = null; return; }
+        if (expected == null) { RestartAfterTag = null; Installation.ReportProgress(Root, "unavailable", approved.Tag); return; }
         if (!File.Exists(staged) || !await Verified(staged, expected))
         {
-            if (File.Exists(retry) && DateTime.UtcNow - File.GetLastWriteTimeUtc(retry) < TimeSpan.FromMinutes(30)) return;
+            if (File.Exists(retry) && DateTime.UtcNow - File.GetLastWriteTimeUtc(retry) < TimeSpan.FromMinutes(30)) { Installation.ReportProgress(Root, "error", approved.Tag); return; }
             Installation.WriteAtomic(retry, approved.Tag);
             TryDelete(staged); TryDelete(partial);
             try
@@ -201,26 +203,46 @@ internal static class Program
                 using var response = await Http.GetAsync(Release + approved.Tag + "/" + asset, HttpCompletionOption.ResponseHeadersRead);
                 response.EnsureSuccessStatusCode();
                 using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(15));
+                long total = response.Content.Headers.ContentLength ?? -1, bytes = 0;
+                var clock = Stopwatch.StartNew();
+                Installation.ReportProgress(Root, "downloading", approved.Tag, bytes, total);
                 await using (var input = await response.Content.ReadAsStreamAsync(timeout.Token))
-                await using (var output = File.Create(partial)) await input.CopyToAsync(output, timeout.Token);
+                await using (var output = File.Create(partial))
+                {
+                    var buffer = new byte[128 * 1024];
+                    int count;
+                    while ((count = await input.ReadAsync(buffer.AsMemory(), timeout.Token)) > 0)
+                    {
+                        await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
+                        bytes += count;
+                        if (clock.ElapsedMilliseconds >= 250)
+                        {
+                            Installation.ReportProgress(Root, "downloading", approved.Tag, bytes, total);
+                            clock.Restart();
+                        }
+                    }
+                }
+                Installation.ReportProgress(Root, "verifying", approved.Tag);
                 if (!await Verified(partial, expected)) throw new InvalidDataException("SHA-256-controle mislukt.");
                 File.Move(partial, staged, true);
                 TryDelete(retry);
             }
             finally { TryDelete(partial); }
         }
-        if (IsRunning()) { RestartAfterTag = approved.Tag; return; }
+        if (IsRunning()) { RestartAfterTag = approved.Tag; Installation.ReportProgress(Root, "pending", approved.Tag); return; }
         // Hold the same lock as the launcher for the whole swap.
         using (var guard = TryLock("launcher.lock"))
         {
             if (guard == null || IsRunning() || Installation.ReadVersion(Target, Root) != local) return;
             if (await Selected() != approved || !await Verified(staged, expected) || IsRunning()) return;
+            Installation.ReportProgress(Root, "installing", approved.Tag);
             Apply(staged, approved.Version);
             Installation.WriteAtomic(applied, selectionKey);
             TryDelete(staged);
         }
         var restart = RestartAfterTag == approved.Tag;
         RestartAfterTag = null;
+        Installation.ReportProgress(Root, "updated", approved.Tag);
         Log("Update toegepast: " + approved.Tag);
         if (restart && !IsRunning())
         {
@@ -366,6 +388,12 @@ internal static class Program
         Directory.CreateDirectory(directory);
         try
         {
+            Installation.ReportProgress(directory, "downloading", "v3.101", 512, 1024);
+            var progress = Installation.ReadProgress(directory);
+            if (progress is null || progress.Phase != "downloading" || progress.Version != "v3.101" ||
+                progress.Bytes != 512 || progress.Total != 1024) return 1;
+            Installation.ReportProgress(directory, "pending", "v3.101");
+            if (Installation.ReadProgress(directory)?.Phase != "pending") return 1;
             var target = Path.Combine(directory, "test.AppImage");
             File.WriteAllText(target, "test executable");
             if (OperatingSystem.IsLinux())

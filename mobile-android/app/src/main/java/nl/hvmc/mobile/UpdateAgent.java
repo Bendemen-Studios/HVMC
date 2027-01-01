@@ -41,7 +41,12 @@ final class UpdateAgent {
     private static String digest(File file)throws Exception{
         MessageDigest md=MessageDigest.getInstance("SHA-256");try(InputStream in=new FileInputStream(file)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}return hex(md.digest());
     }
-    static synchronized File download(Context context,Release release)throws Exception{
+    interface Progress { void report(String phase,long bytes,long total); }
+    static File download(Context context,Release release)throws Exception{
+        return download(context,release,(phase,bytes,total)->{});
+    }
+    static synchronized File download(Context context,Release release,Progress progress)throws Exception{
+        progress.report("checking",0,-1);
         if(BuildConfig.DEBUG)throw new IOException("Preview builds require manual installation");
         File dir=new File(context.getCacheDir(),"updates");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Cache unavailable");
         File apk=new File(dir,release.tag()+".apk");File partial=new File(dir,"download.part");
@@ -50,9 +55,23 @@ final class UpdateAgent {
         if(!apk.exists()||!digest(apk).equals(expected)){
             if(!release.equals(selected()))throw new IOException("Selected release changed");
             HttpURLConnection c=connect(Api.RELEASE+release.tag()+"/"+BuildConfig.RELEASE_ASSET);
-            try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(partial)){byte[] buffer=new byte[65536];int n;long total=0;while((n=in.read(buffer))!=-1){total+=n;if(total>250_000_000L)throw new IOException("APK too large");out.write(buffer,0,n);}}finally{c.disconnect();}
-            try{if(!digest(partial).equals(expected))throw new IOException("SHA-256 mismatch");if(!partial.renameTo(apk))throw new IOException("Cannot stage APK");}finally{partial.delete();}
+            try {
+                long length=c.getContentLengthLong(), last=0, bytes=0;
+                progress.report("downloading",0,length);
+                try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(partial)){
+                    byte[] buffer=new byte[65536];int n;
+                    while((n=in.read(buffer))!=-1){bytes+=n;if(bytes>250_000_000L)throw new IOException("APK too large");out.write(buffer,0,n);
+                        long now=android.os.SystemClock.elapsedRealtime();
+                        if(now-last>=250){progress.report("downloading",bytes,length);last=now;}
+                    }
+                }
+                progress.report("downloading",bytes,length);
+                progress.report("verifying",0,-1);
+                if(!digest(partial).equals(expected))throw new IOException("SHA-256 mismatch");
+                if(!partial.renameTo(apk))throw new IOException("Cannot stage APK");
+            }finally{c.disconnect();partial.delete();}
         }
+        progress.report("verifying",0,-1);
         PackageManager pm=context.getPackageManager();
         int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
         PackageInfo running=pm.getPackageInfo(context.getPackageName(),flags),incoming=pm.getPackageArchiveInfo(apk.getAbsolutePath(),flags);

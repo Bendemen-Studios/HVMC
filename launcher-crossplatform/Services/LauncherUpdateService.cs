@@ -24,8 +24,9 @@ public sealed class LauncherUpdateService
 
     private sealed record ApprovedRelease(string Version, string SourceRef, string Notes, string? PublishedAt, bool AllowDowngrade);
 
-    public async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default, Func<bool>? tryBeginApply = null)
+    internal async Task<bool> CheckAndScheduleAsync(CancellationToken ct = default, Func<bool>? tryBeginApply = null, Action<Installation.UpdateProgress>? progress = null)
     {
+        void Report(string phase, string version = "", long bytes = 0, long total = -1) => progress?.Invoke(new(phase, version, bytes, total, DateTimeOffset.UtcNow));
         var currentPath = Environment.ProcessPath;
         if (OperatingSystem.IsLinux())
         {
@@ -137,13 +138,24 @@ public sealed class LauncherUpdateService
                 return false;
             }
 
+            long total = response.Content.Headers.ContentLength ?? -1, received = 0;
+            var timer = Stopwatch.StartNew();
+            Report("downloading", tag, received, total);
             await using (var source = await response.Content.ReadAsStreamAsync(ct))
             await using (var target = File.Create(temp))
             {
-                await source.CopyToAsync(target, ct);
+                var buffer = new byte[128 * 1024];
+                int count;
+                while ((count = await source.ReadAsync(buffer.AsMemory(), ct)) > 0)
+                {
+                    await target.WriteAsync(buffer.AsMemory(0, count), ct);
+                    received += count;
+                    if (timer.ElapsedMilliseconds >= 250) { Report("downloading", tag, received, total); timer.Restart(); }
+                }
                 await target.FlushAsync(ct);
             }
 
+            Report("verifying", tag);
             var size = new FileInfo(temp).Length;
             if (size < 1_000_000)
                 throw new InvalidOperationException("Nieuwe launcher is te klein of ongeldig.");
@@ -160,10 +172,12 @@ public sealed class LauncherUpdateService
             if (tryBeginApply is not null && !tryBeginApply())
             {
                 File.Delete(temp);
+                Report("idle", tag);
                 _log.Info("Launcher-update uitgesteld: er wordt gespeeld of de pc is geblokkeerd.");
                 return false;
             }
             var replacement = temp;
+            Report("installing", tag);
             await ScheduleReplacementAsync(replacement, currentPath);
             return true;
         }
@@ -175,6 +189,7 @@ public sealed class LauncherUpdateService
         catch (Exception ex)
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            Report("error", tag);
             _log.Error($"Launcher-update {tag} mislukt: {ex}");
             return false;
         }

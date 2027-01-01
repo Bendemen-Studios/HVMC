@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 
 public final class HvmcRuntime {
     private static boolean busy;
+    private static boolean updateDownloading;
     private static volatile String secret;
     private static volatile Lease activeLease;
     // The upstream JVM launcher kills the game process after returning. Release first.
@@ -41,13 +42,42 @@ public final class HvmcRuntime {
                     new AlertDialog.Builder(activity).setTitle("HVMC "+r.version())
                         .setMessage(tr("Goedgekeurde update beschikbaar.","Approved update available."))
                         .setNegativeButton(android.R.string.cancel,null)
-                        .setPositiveButton(tr("Installeren","Install"),(d,w)->new Thread(()->{
-                            try { java.io.File apk=UpdateAgent.download(activity,r);
-                                activity.runOnUiThread(()->{try{UpdateAgent.install(activity,apk);}catch(Exception e){toast(activity,tr("Installatie niet beschikbaar","Installation unavailable"));}});
-                            } catch(Exception e){toast(activity,tr("Update niet beschikbaar","Update unavailable"));}
-                        }).start()).show();
+                        .setPositiveButton(tr("Installeren","Install"),(d,w)->downloadUpdate(activity,r)).show();
                 });
             }catch(Exception ignored){}
+        }).start();
+    }
+    private static void downloadUpdate(Activity a,UpdateAgent.Release r) {
+        if(updateDownloading||a.isFinishing()||a.isDestroyed())return;
+        updateDownloading=true;
+        ProgressDialog dialog=new ProgressDialog(a);
+        dialog.setTitle("HVMC "+r.version());
+        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        dialog.setMax(100);
+        dialog.setIndeterminate(true);
+        dialog.setCancelable(false);
+        dialog.setMessage(tr("Update voorbereiden…","Preparing update…"));
+        dialog.show();
+        new Thread(()->{
+            java.io.File apk=null;
+            try {
+                apk=UpdateAgent.download(a.getApplicationContext(),r,(phase,bytes,total)->a.runOnUiThread(()->{
+                    if(a.isFinishing()||a.isDestroyed()||!dialog.isShowing())return;
+                    boolean downloading=phase.equals("downloading"),known=downloading&&total>0;
+                    dialog.setIndeterminate(!known);
+                    if(known)dialog.setProgress((int)Math.min(100,bytes*100.0/total));
+                    dialog.setMessage(downloading?tr("Downloaden… ","Downloading… ")+String.format(Locale.getDefault(),"%.1f MB",bytes/1048576.0)+(known?String.format(Locale.getDefault()," / %.1f MB",total/1048576.0):""):
+                        phase.equals("verifying")?tr("Update controleren…","Verifying update…"):tr("Update voorbereiden…","Preparing update…"));
+                }));
+            }catch(Exception ignored){}
+            java.io.File ready=apk;
+            a.runOnUiThread(()->{
+                updateDownloading=false;
+                if(a.isFinishing()||a.isDestroyed())return;
+                dialog.dismiss();
+                if(ready==null){toast(a,tr("Update niet beschikbaar","Update unavailable"));return;}
+                try{UpdateAgent.install(a,ready);}catch(Exception e){toast(a,tr("Installatie niet beschikbaar","Installation unavailable"));}
+            });
         }).start();
     }
     static void toast(Activity a,String msg){a.runOnUiThread(()->Toast.makeText(a,msg,Toast.LENGTH_LONG).show());}

@@ -20,6 +20,8 @@ public partial class MainWindow : Window
     private bool _playing;
     private bool _updateApplying;
     private bool _managedByAgent;
+    private readonly DispatcherTimer _progressTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private Installation.UpdateProgress? _fallbackProgress;
     private bool _blocked;
     private bool _contentUpdateFailed;
 
@@ -50,6 +52,7 @@ public partial class MainWindow : Window
             return;
         }
         ApplyLanguage();
+        RefreshUpdateProgress();
     }
 
     private void SetPlayLabel(string source)
@@ -89,6 +92,7 @@ public partial class MainWindow : Window
         Opened += async (_, _) => await InitializeAsync();
         Closed += async (_, _) =>
         {
+            _progressTimer.Stop();
             try { await StopMinecraftAsync(); } catch { }
             _accounts.Dispose();
             _http.Dispose();
@@ -107,7 +111,40 @@ public partial class MainWindow : Window
 
         // Native packages use the persistent agent, not a second in-app downloader.
         _managedByAgent = BackgroundUpdateAgent.Start(_log);
+        _progressTimer.Tick += (_, _) => RefreshUpdateProgress();
+        _progressTimer.Start();
         _ = InitializeStartupChecksAsync();
+    }
+
+    private void RefreshUpdateProgress()
+    {
+        var target = _managedByAgent ? Installation.Target() : null;
+        var progress = target != null ? Installation.ReadProgress(Installation.StateDirectory(target)) : _fallbackProgress;
+        if (progress == null || DateTimeOffset.UtcNow - progress.UpdatedAt > TimeSpan.FromMinutes(20) ||
+            progress.Phase is "idle" or "unavailable" or "updated")
+        {
+            UpdateProgressPanel.IsVisible = false;
+            return;
+        }
+        bool en = LauncherLanguage.IsEnglish;
+        string label = progress.Phase switch {
+            "checking" => en ? "Checking for updates…" : "Updates controleren…",
+            "downloading" => en ? "Downloading update…" : "Update downloaden…",
+            "verifying" => en ? "Verifying update…" : "Update controleren…",
+            "pending" => en ? "Ready. Close the launcher to install." : "Gereed. Sluit de launcher om te installeren.",
+            "installing" => en ? "Installing update…" : "Update installeren…",
+            "error" => en ? "Update failed; retry later." : "Update mislukt; later opnieuw proberen.",
+            _ => ""
+        };
+        bool known = progress.Phase == "downloading" && progress.Total > 0;
+        var percent = known ? Math.Clamp(progress.Bytes * 100.0 / progress.Total, 0, 100) : 0;
+        if (progress.Phase == "downloading")
+            label += $" {progress.Bytes / 1048576.0:F1} MB" + (known ? $" / {progress.Total / 1048576.0:F1} MB ({percent:F0}%)" : "");
+        UpdateProgressText.Text = (string.IsNullOrEmpty(progress.Version) ? "" : progress.Version + " · ") + label;
+        UpdateProgressBar.IsVisible = progress.Phase != "error";
+        UpdateProgressBar.IsIndeterminate = !known && progress.Phase != "pending";
+        UpdateProgressBar.Value = progress.Phase == "pending" ? 100 : percent;
+        UpdateProgressPanel.IsVisible = !string.IsNullOrEmpty(label);
     }
 
     private async Task InitializeStartupChecksAsync()
@@ -147,7 +184,7 @@ public partial class MainWindow : Window
                         _updateApplying = true;
                         PlayButton.IsEnabled = false;
                         return true;
-                    });
+                    }, progress: p => { _fallbackProgress = p; RefreshUpdateProgress(); });
                     if (!updated && !_playing && !_blocked)
                         SaveLauncherUpdateCheck();
                 }

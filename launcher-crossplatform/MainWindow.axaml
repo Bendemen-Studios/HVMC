@@ -10,8 +10,14 @@
       <TextBlock Text="HVMC" FontSize="78" FontWeight="Bold" Foreground="#B8871F" HorizontalAlignment="Center"/>
       <TextBlock Text="SCHOOL LAUNCHER" FontSize="16" FontWeight="SemiBold" Foreground="#746B5B" HorizontalAlignment="Center"/>
     </StackPanel>
-    <TextBlock x:Name="StatusText" Grid.Row="1" Text="Klaar om te spelen." FontSize="14"
-               Foreground="#746B5B" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center" Margin="0,20"/>
+    <StackPanel Grid.Row="1" Spacing="6" Margin="0,10">
+    <TextBlock x:Name="StatusText" Text="Klaar om te spelen." FontSize="14"
+               Foreground="#746B5B" TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Center"/>
+    <StackPanel x:Name="UpdateProgressPanel" IsVisible="False" Spacing="5">
+      <TextBlock x:Name="UpdateProgressText" FontSize="12" TextAlignment="Center" TextWrapping="Wrap" Foreground="#746B5B"/>
+      <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Height="8" Foreground="#B8871F"/>
+    </StackPanel>
+    </StackPanel>
     <StackPanel Grid.Row="2" VerticalAlignment="Center" Margin="55,0">
       <StackPanel x:Name="AuthorizationPanel" IsVisible="False">
         <TextBlock x:Name="AuthorizationHeading" Text="LICENTIE ACTIVEREN" FontSize="18" FontWeight="Bold" Foreground="#B8871F" HorizontalAlignment="Center"/>

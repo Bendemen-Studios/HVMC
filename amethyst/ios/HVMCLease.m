@@ -1,6 +1,7 @@
 #import "HVMCLease.h"
 #import "authenticator/BaseAuthenticator.h"
 #import <Security/Security.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <stdlib.h>
 #import <unistd.h>
 #import <mach/mach_time.h>
@@ -191,13 +192,114 @@ static NSInteger versionNumber(NSString *s){
     if(![s isKindOfClass:NSString.class]||[s rangeOfString:@"^[0-9]{1,4}\\.[0-9]{1,3}$" options:NSRegularExpressionSearch].location==NSNotFound)return -1;
     NSArray *p=[s componentsSeparatedByString:@"."];return [p[0] integerValue]*1000+[p[1] integerValue];
 }
+// iOS can download and verify the selected sideload IPA, but only the OS or
+// a supported signing/management tool can actually install it.
+static NSString *const ipaAsset=@"HVMC-iOS-sideload.ipa";
+static NSString *ipaURL(NSString *tag,NSString *name){
+    return [NSString stringWithFormat:@"https://github.com/Bendemen-Studios/HVMC/releases/download/%@/%@",tag,name];
+}
+static NSString *fileHash(NSURL *url){
+    NSInputStream *stream=[NSInputStream inputStreamWithURL:url];[stream open];
+    CC_SHA256_CTX hash;CC_SHA256_Init(&hash);uint8_t bytes[65536],digest[CC_SHA256_DIGEST_LENGTH];NSInteger n;
+    while((n=[stream read:bytes maxLength:sizeof(bytes)])>0)CC_SHA256_Update(&hash,bytes,(CC_LONG)n);
+    [stream close];if(n<0)return nil;
+    CC_SHA256_Final(digest,&hash);NSMutableString *hex=[NSMutableString string];
+    for(int i=0;i<CC_SHA256_DIGEST_LENGTH;i++)[hex appendFormat:@"%02x",digest[i]];
+    return hex;
+}
+@interface HVMCIPADownload : NSObject<NSURLSessionDownloadDelegate>
+@property(nonatomic,strong) UIViewController *host;
+@property(nonatomic,strong) UIViewController *sheet;
+@property(nonatomic,strong) UILabel *label;
+@property(nonatomic,strong) UIProgressView *bar;
+@property(nonatomic,strong) UIActivityIndicatorView *spinner;
+@property(nonatomic,copy) NSString *tag,*published,*expected;
+@property(nonatomic,strong) NSURLSession *session;
+@property(nonatomic,strong) NSURL *file;
+@property(nonatomic) BOOL failed;
+-(void)begin;
+@end
+@implementation HVMCIPADownload
+-(void)finish:(NSURL *)file {
+    NSURLSession *session=self.session;self.session=nil;[session finishTasksAndInvalidate];
+    dispatch_async(dispatch_get_main_queue(),^{
+        updating=NO;
+        [self.sheet dismissViewControllerAnimated:YES completion:^{
+            if(!file){alert(self.host,tr(@"Update niet beschikbaar of verificatie mislukt.",@"Update unavailable or verification failed."));return;}
+            UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[file] applicationActivities:nil];
+            share.popoverPresentationController.sourceView=self.host.view;
+            share.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.host.view.bounds),CGRectGetMidY(self.host.view.bounds),1,1);
+            share.completionWithItemsHandler=^(UIActivityType type,BOOL completed,NSArray *items,NSError *error){[[NSFileManager defaultManager] removeItemAtURL:file.URLByDeletingLastPathComponent error:nil];};
+            [self.host presentViewController:share animated:YES completion:nil];
+        }];
+    });
+}
+-(void)begin{
+    self.sheet=[UIViewController new];self.sheet.modalPresentationStyle=UIModalPresentationFormSheet;self.sheet.modalInPresentation=YES;
+    self.sheet.view.backgroundColor=UIColor.systemBackgroundColor;
+    self.label=[UILabel new];self.label.numberOfLines=0;self.label.textAlignment=NSTextAlignmentCenter;
+    self.label.text=tr(@"Update voorbereiden…",@"Preparing update…");
+    self.bar=[[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];self.bar.hidden=YES;
+    self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];[self.spinner startAnimating];
+    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[self.label,self.bar,self.spinner]];
+    stack.axis=UILayoutConstraintAxisVertical;stack.spacing=16;stack.translatesAutoresizingMaskIntoConstraints=NO;[self.sheet.view addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:self.sheet.view.safeAreaLayoutGuide.leadingAnchor constant:24],[stack.trailingAnchor constraintEqualToAnchor:self.sheet.view.safeAreaLayoutGuide.trailingAnchor constant:-24],[stack.centerYAnchor constraintEqualToAnchor:self.sheet.view.centerYAnchor]]];
+    [self.host presentViewController:self.sheet animated:YES completion:nil];
+    NSURLSessionConfiguration *config=NSURLSessionConfiguration.ephemeralSessionConfiguration;config.timeoutIntervalForResource=900;
+    self.session=[NSURLSession sessionWithConfiguration:config delegate:self delegateQueue:nil];
+    [[self.session dataTaskWithURL:[NSURL URLWithString:ipaURL(self.tag,[ipaAsset stringByAppendingString:@".sha256"])] completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
+        NSString *line=data.length<=4096?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
+        NSString *pattern=@"^[0-9a-fA-F]{64}\\s+\\*?HVMC-iOS-sideload\\.ipa\\s*$";
+        if(error||[(NSHTTPURLResponse *)response statusCode]!=200||![response.URL.scheme isEqual:@"https"]||!line||[line rangeOfString:pattern options:NSRegularExpressionSearch].location==NSNotFound){[self finish:nil];return;}
+        self.expected=[[line substringToIndex:64] lowercaseString];
+        [[self.session downloadTaskWithURL:[NSURL URLWithString:ipaURL(self.tag,ipaAsset)]] resume];
+    }] resume];
+}
+-(void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)bytes totalBytesExpectedToWrite:(int64_t)total{
+    if(bytes>1500000000LL){[task cancel];return;}
+    dispatch_async(dispatch_get_main_queue(),^{
+        BOOL known=total>0;self.bar.hidden=!known;self.spinner.hidden=known;
+        if(known)[self.bar setProgress:MIN(1.0,(double)bytes/total) animated:YES];
+        NSString *size=known?[NSString stringWithFormat:@"%.1f / %.1f MB (%.0f%%)",bytes/1048576.0,total/1048576.0,MIN(100.0,bytes*100.0/total)]:[NSString stringWithFormat:@"%.1f MB",bytes/1048576.0];
+        self.label.text=[NSString stringWithFormat:@"%@ %@\n%@",tr(@"Downloaden",@"Downloading"),self.tag,size];
+    });
+}
+-(void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)task didFinishDownloadingToURL:(NSURL *)location{
+    if([(NSHTTPURLResponse *)task.response statusCode]!=200||![task.response.URL.scheme isEqual:@"https"]){self.failed=YES;return;}
+    dispatch_async(dispatch_get_main_queue(),^{self.bar.hidden=YES;self.spinner.hidden=NO;self.label.text=tr(@"Update controleren…",@"Verifying update…");});
+    NSURL *dir=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+    NSFileManager *fm=NSFileManager.defaultManager;
+    if(![fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil]){self.failed=YES;return;}
+    NSURL *file=[dir URLByAppendingPathComponent:ipaAsset];
+    if(![fm moveItemAtURL:location toURL:file error:nil]||![fileHash(file) isEqual:self.expected]){
+        [fm removeItemAtURL:dir error:nil];self.failed=YES;return;
+    }
+    NSInteger status;NSDictionary *fresh=request(@"/v1/launcher/releases/launcher/current",nil,nil,&status);
+    if(status!=200||![fresh[@"sourceRef"] isEqual:self.tag]||![(fresh[@"publishedAt"]?:@"") isEqual:self.published]){
+        [fm removeItemAtURL:dir error:nil];self.failed=YES;return;
+    }
+    self.file=file;
+}
+-(void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error{
+    if(![task isKindOfClass:NSURLSessionDownloadTask.class])return;
+    [self finish:(!error&&!self.failed)?self.file:nil];
+}
+@end
 void HVMCCheckUpdate(UIViewController *vc){
     if(updating)return;updating=YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
         NSInteger status;NSDictionary *r=request(@"/v1/launcher/releases/launcher/current",nil,nil,&status);
         NSString *v=r[@"version"],*local=NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
-        if(status==200&&versionNumber(local)>=0&&versionNumber(v)>versionNumber(local)&&[r[@"sourceRef"] isEqual:[@"v" stringByAppendingString:v]]){
-            alert(vc,[NSString stringWithFormat:tr(@"HVMC %@ is beschikbaar. Vraag je schoolbeheerder om de ondertekende iOS-update.",@"HVMC %@ is available. Ask your school administrator for the signed iOS update."),v]);
-        }
+        BOOL available=status==200&&versionNumber(local)>=0&&versionNumber(v)>versionNumber(local)&&[r[@"sourceRef"] isEqual:[@"v" stringByAppendingString:v]];
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!available||vc.presentedViewController||!vc.view.window){updating=NO;return;}
+            UIAlertController *a=[UIAlertController alertControllerWithTitle:[@"HVMC " stringByAppendingString:v] message:tr(@"Goedgekeurde iOS-update downloaden? Installatie vereist een geschikte ondertekening of schoolbeheer.",@"Download the approved iOS update? Installation requires compatible signing or school management.") preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:tr(@"Annuleren",@"Cancel") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){updating=NO;}]];
+            [a addAction:[UIAlertAction actionWithTitle:tr(@"Downloaden",@"Download") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+                HVMCIPADownload *download=[HVMCIPADownload new];download.host=vc;download.tag=r[@"sourceRef"];download.published=r[@"publishedAt"]?:@"";
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[download begin];});
+            }]];
+            [vc presentViewController:a animated:YES completion:nil];
+        });
     });
 }
