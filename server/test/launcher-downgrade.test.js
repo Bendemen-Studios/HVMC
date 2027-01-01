@@ -88,3 +88,39 @@ test('fleet rollout upgrades once, checks migration assets, preserves history an
     await assert.rejects(rolloutLauncherUpgrade(db,'3.101',{validate}),/downgrade/);
   } finally { db.close(); }
 });
+
+
+test('publishing a lower launcher automatically permits downgrades; later upgrade clears it', async () => {
+  const db=new Database(':memory:');
+  const app=express();
+  app.use(express.json());
+  registerReleaseManagement(app,db,{requireAdmin:(req,res)=>{if(req.get('Authorization')==='Bearer test-admin')return true;res.sendStatus(403);return false;},validateRelease:async()=>{}});
+  const insert=db.prepare("INSERT INTO release_versions(channel,version,source_ref,status,created_by,created_at,published_at) VALUES('launcher',?,?,?,?,?,?)");
+  insert.run('3.111','v3.111','published','test','2026-01-01','2026-01-01');
+  insert.run('3.110','v3.110','superseded','test','2026-01-01','2026-01-01');
+  insert.run('3.112','v3.112','pending','test','2026-01-01',null);
+  db.exec("UPDATE release_channels SET current_release_id=1 WHERE channel='launcher'");
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
+  const base='http://127.0.0.1:'+server.address().port;
+  const current=async()=>await (await fetch(base+'/v1/launcher/releases/launcher/current')).json();
+  const publish=async(id,body,authorized=true)=>await fetch(base+'/v1/admin/releases/'+id+'/publish',{method:'POST',headers:{'Content-Type':'application/json',...(authorized?{Authorization:'Bearer test-admin'}:{})},body:JSON.stringify(body)});
+  try {
+    assert.equal((await publish(2,{},false)).status,403);
+    assert.equal((await current()).version,'3.111');
+    let response=await publish(2,{});
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).allowDowngrade,true);
+    assert.equal((await current()).version,'3.110');
+    assert.equal((await current()).allowDowngrade,true);
+    response=await publish(3,{allowDowngrade:true});
+    assert.equal(response.status,200);
+    assert.equal((await current()).allowDowngrade,false);
+    response=await publish(3,{allowDowngrade:true});
+    assert.equal(response.status,200);
+    assert.equal((await current()).allowDowngrade,true);
+    response=await publish(2,{allowDowngrade:false});
+    assert.equal(response.status,200);
+    assert.equal((await current()).version,'3.110');
+    assert.equal((await current()).allowDowngrade,true);
+  } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}
+});

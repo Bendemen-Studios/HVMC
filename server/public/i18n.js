@@ -191,6 +191,13 @@ Geen accounts gevonden voor dit filter.|No accounts found for this filter.
 Geen opmerkingen.|No notes.
 Huidige versie|Current version
 Huidige versie afdwingen|Enforce current version
+Downgrade toegestaan|Downgrade allowed
+Downgrade niet toegestaan|Downgrade not allowed
+instellen als huidige versie?|set as current version?
+Bij een lagere versie wordt downgraden automatisch toegestaan.|Selecting a lower version automatically allows downgrading.
+Huidige versie afdwingen? Nieuwere pc’s worden teruggezet naar deze versie.|Enforce the current version? Newer PCs will be rolled back to this version.
+Deze release publiceren? Bij een lagere versie wordt downgraden automatisch toegestaan.|Publish this release? Selecting a lower version automatically allows downgrading.
+Release gepubliceerd. Downgrade toegestaan.|Release published. Downgrade allowed.
 Instellen als huidige versie|Set as current version
 Afkeuren|Reject
 Legacy: niet geschikt voor automatische updates|Legacy: unsuitable for automatic updates

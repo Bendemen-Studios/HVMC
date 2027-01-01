@@ -217,14 +217,13 @@ export function isLauncherDowngrade(previous, next) {
   return c < a || (c === a && d < b);
 }
 
-// Explicit pinning lets a school administrator correct PCs that accidentally
-// installed something newer, even if the central selection never changed.
+// Determine downgrade permission on the server from the actual current release.
+// Explicit enforcement is reserved for re-selecting the same active release.
 // Automatic fleet upgrades never use this path.
 export function allowLauncherDowngradeOnPublish(channel, previous, next, explicit) {
   if (channel !== 'launcher') return false;
-  if (explicit === true) return true;
-  if (explicit === false) return false;
-  return isLauncherDowngrade(previous, next);
+  if (isLauncherDowngrade(previous, next)) return true;
+  return explicit === true && previous === next && isManagedLauncherVersion(next);
 }
 
 // Explicit, one-shot fleet upgrade for the VPS administrator. This never runs
@@ -288,7 +287,7 @@ export function selectInviteDownloads(release, tag) {
   });
 }
 
-export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch = globalThis.fetch }) {
+export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch = globalThis.fetch, validateRelease = validateGitHubRelease }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS release_versions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -405,7 +404,7 @@ export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch
 
   app.get('/v1/admin/releases', (req, res) => {
     if (!requireAdmin(req, res)) return;
-    const current = db.prepare('SELECT channel,current_release_id AS currentReleaseId FROM release_channels').all();
+    const current = db.prepare('SELECT channel,current_release_id AS currentReleaseId,allow_downgrade AS allowDowngrade FROM release_channels').all().map(row=>({...row,allowDowngrade:row.allowDowngrade===1}));
     const releases = db.prepare(`
       SELECT id,channel,version,source_ref AS sourceRef,notes,minecraft_version AS minecraftVersion,fabric_profile AS fabricProfile,content_folder AS contentFolder,status,created_by AS createdBy,
         created_at AS createdAt,published_at AS publishedAt
@@ -437,7 +436,7 @@ export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch
     let candidate;
     try {
       candidate = validateReleaseInput(req.body);
-      await validateGitHubRelease(candidate);
+      await validateRelease(candidate);
       if (candidate.channel === 'modpack') Object.assign(candidate, await getModpackMetadata(candidate.sourceRef, candidate.contentFolder));
     } catch (error) {
       return res.status(400).json({ error: error.message || 'Releasevalidatie mislukt.' });
@@ -469,7 +468,7 @@ export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch
     if (!repin && !['pending','superseded'].includes(candidate.status))
       return res.status(409).json({ error: 'Deze release kan niet worden gepubliceerd.' });
     try {
-      await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref, contentFolder: candidate.content_folder || undefined });
+      await validateRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref, contentFolder: candidate.content_folder || undefined });
       if (candidate.channel === 'modpack') { const metadata = await getModpackMetadata(candidate.source_ref,candidate.content_folder); db.prepare('UPDATE release_versions SET minecraft_version=?,fabric_profile=?,content_folder=? WHERE id=?').run(metadata.minecraftVersion,metadata.fabricProfile,metadata.contentFolder,id); }
     } catch (error) {
       return res.status(409).json({ error: 'Publicatie geblokkeerd: ' + (error.message || 'validatie mislukt.') });
@@ -487,10 +486,11 @@ export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch
       const publishedAt = new Date().toISOString();
       db.prepare("UPDATE release_versions SET status='published',published_at=? WHERE id=?").run(publishedAt,id);
       db.prepare('UPDATE release_channels SET current_release_id=?,allow_downgrade=? WHERE channel=?').run(id,allowDowngrade,candidate.channel);
-      return true;
+      return { publishedAt, allowDowngrade: allowDowngrade === 1 };
     });
-    if (!publish.immediate()) return res.status(409).json({ error: 'De releaseselectie is gewijzigd. Probeer opnieuw.' });
-    res.json({ ok: true, id, channel: candidate.channel, publishedAt: new Date().toISOString() });
+    const result = publish.immediate();
+    if (!result) return res.status(409).json({ error: 'De releaseselectie is gewijzigd. Probeer opnieuw.' });
+    res.json({ ok: true, id, channel: candidate.channel, ...result });
   });
 
   app.post('/v1/admin/releases/:id/reject', (req, res) => {

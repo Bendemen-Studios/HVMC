@@ -108,7 +108,9 @@ test('explicitly selecting an already-current launcher pins newer PCs to it', ()
   assert.equal(allowLauncherDowngradeOnPublish('launcher','3.110','3.110',true), true);
   assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',true), true);
   assert.equal(allowLauncherDowngradeOnPublish('launcher','3.110','3.111',false), false);
-  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',false), false);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',false), true);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.110','3.111',true), false);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.110','3.110',undefined), false);
   assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',undefined), true);
   assert.equal(allowLauncherDowngradeOnPublish('modpack','1.4','1.3',true), false);
 });
