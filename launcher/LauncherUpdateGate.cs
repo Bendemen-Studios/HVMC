@@ -6,7 +6,7 @@ namespace HVMCLauncher;
 // approved response is required even if the updater already exists locally.
 internal static class LauncherUpdateGate
 {
-    internal enum Decision { Invalid, Ready, UpdateRequired }
+    internal enum Decision { Invalid, Ready, UpdateRequired, DowngradeBlocked }
 
     internal static Decision Evaluate(string? installed, string? approved, string? tag, bool allowDowngrade)
     {
@@ -20,9 +20,9 @@ internal static class LauncherUpdateGate
         if (remoteRelease < new Version(3, 81)) return Decision.Invalid;
 
         var comparison = remoteRelease.CompareTo(localRelease);
-        return comparison > 0 || (comparison < 0 && allowDowngrade)
-            ? Decision.UpdateRequired
-            : Decision.Ready;
+        if (comparison == 0) return Decision.Ready;
+        if (comparison < 0 && !allowDowngrade) return Decision.DowngradeBlocked;
+        return Decision.UpdateRequired;
     }
 
     // Executed from the published binary by the release workflow, without
@@ -30,7 +30,10 @@ internal static class LauncherUpdateGate
     internal static bool SelfTest() =>
         Evaluate("3.109.0", "3.109", "v3.109", false) == Decision.Ready &&
         Evaluate("3.99.0", "3.109", "v3.109", false) == Decision.UpdateRequired &&
-        Evaluate("3.110.0", "3.109", "v3.109", false) == Decision.Ready &&
+        Evaluate("3.110.0", "3.109", "v3.109", false) == Decision.DowngradeBlocked &&
+        Evaluate("3.110.0", "3.110", "v3.110", true) == Decision.Ready &&
+        Evaluate("3.111.0", "3.110", "v3.110", true) == Decision.UpdateRequired &&
+        Evaluate("3.111.0", "3.110", "v3.110", false) == Decision.DowngradeBlocked &&
         Evaluate("3.110.0", "3.109", "v3.109", true) == Decision.UpdateRequired &&
         Evaluate("3.110.0", "3.78", "v3.78", true) == Decision.Invalid &&
         Evaluate("3.109.0", "3.110", "v3.109", false) == Decision.Invalid &&
