@@ -55,3 +55,42 @@ test('iOS sideload asset is explicitly labelled and only offered with its checks
   assert.equal(download.filename,'HVMC-iOS-sideload.ipa');
   assert.match(download.platform,/signing & JIT required/);
 });
+
+
+test('all mobile installers on exact approved release are offered together',()=>{
+  const release=manifest('v3.110');
+  release.assets.push(asset('HVMC-ChromeOS.apk.sha256'),asset('HVMC-iOS-sideload.ipa'),asset('HVMC-iOS-sideload.ipa.sha256'));
+  const list=selectInviteDownloads(release,'v3.110');
+  for(const id of ['android','chromeos','ios-sideload']) assert.ok(list.some(x=>x.id===id));
+  assert.throws(()=>selectInviteDownloads(release,'v3.111'));
+});
+
+test('central admin can explicitly re-pin already published v3.110 without selecting v3.111', async()=>{
+  const db=new Database(':memory:');
+  const app=express();app.use(express.json());
+  registerReleaseManagement(app,db,{requireAdmin:(req,res)=>{if(req.get('x-test-admin')==='yes')return true;res.sendStatus(403);return false;}});
+  const insert=db.prepare("INSERT INTO release_versions(channel,version,source_ref,status,created_by,created_at,published_at) VALUES('launcher',?,?,'published','test','2026-01-01','2026-01-01')");
+  const current=Number(insert.run('3.110','v3.110').lastInsertRowid);
+  db.prepare("UPDATE release_channels SET current_release_id=?,allow_downgrade=0 WHERE channel='launcher'").run(current);
+  const nativeFetch=globalThis.fetch;
+  globalThis.fetch=async (url,options)=>{
+    if(String(url).startsWith('https://api.github.com/repos/Bendemen-Studios/HVMC/releases/tags/')) {
+      assert.ok(String(url).endsWith('/v3.110'));
+      return {ok:true,json:async()=>manifest('v3.110')};
+    }
+    return nativeFetch(url,options);
+  };
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
+  const base='http://127.0.0.1:'+server.address().port;
+  const path=base+'/v1/admin/releases/'+current+'/publish';
+  const options={method:'POST',headers:{'Content-Type':'application/json','x-test-admin':'yes'},body:'{"allowDowngrade":true}'};
+  try{
+    assert.equal((await (await nativeFetch(base+'/v1/launcher/releases/launcher/current')).json()).allowDowngrade,false);
+    assert.equal((await nativeFetch(path,{...options,headers:{'Content-Type':'application/json'}})).status,403);
+    assert.equal((await nativeFetch(path,options)).status,200);
+    const approved=await (await nativeFetch(base+'/v1/launcher/releases/launcher/current')).json();
+    assert.equal(approved.version,'3.110');
+    assert.equal(approved.allowDowngrade,true);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM release_versions").get().n,1);
+  }finally{globalThis.fetch=nativeFetch;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));db.close();}
+});

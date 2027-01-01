@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateReleaseInput, inferMinecraftVersionFromModList, suggestNextModpackVersion, selectFabricProfile } from '../release-management.js';
+import { validateReleaseInput, inferMinecraftVersionFromModList, suggestNextModpackVersion, selectFabricProfile, allowLauncherDowngradeOnPublish } from '../release-management.js';
 
 test('accepts a launcher release whose tag matches its version', () => {
   assert.deepEqual(
@@ -101,4 +101,14 @@ test('keeps an existing indexed Fabric profile when it matches the selected Mine
     { indexFiles: [{ path: 'content/26.2/versions/fabric-loader-0.19.3-26.2/fabric-loader-0.19.3-26.2.json' }], contentFolder: '26.2' },
     '26.2'
   ), 'fabric-loader-0.19.3-26.2');
+});
+
+
+test('explicitly selecting an already-current launcher pins newer PCs to it', () => {
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.110','3.110',true), true);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',true), true);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.110','3.111',false), false);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',false), false);
+  assert.equal(allowLauncherDowngradeOnPublish('launcher','3.111','3.110',undefined), true);
+  assert.equal(allowLauncherDowngradeOnPublish('modpack','1.4','1.3',true), false);
 });

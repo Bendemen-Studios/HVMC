@@ -12,18 +12,17 @@ on:
         type: boolean
         default: true
       publish_ios_sideload:
-        description: Publish tested iOS sideload IPA (requires compatible signing and JIT)
+        description: Attach device IPA for sideloading (requires compatible signing and JIT)
         type: boolean
-        default: false
+        default: true
       publish_verified_android:
-        description: Publish signed Android APKs after real-device acceptance tests
+        description: Attach APKs after package identity, version and signature validation (device acceptance is separate)
         type: boolean
-        default: false
-  push:
-    branches: [main]
-    paths: ['amethyst/**', 'mobile-android/**', '.github/workflows/mobile-release.yml']
+        default: true
+  # A main push already invokes the Windows release workflow, which dispatches
+  # this workflow with its exact published tag. Avoid a duplicate preview build.
   pull_request:
-    paths: ['amethyst/**', 'mobile-android/**', '.github/workflows/mobile-release.yml']
+    paths: ['amethyst/**', 'mobile-android/**', 'mobile-ios/**', '.github/workflows/mobile-release.yml']
 
 permissions:
   contents: read
@@ -32,6 +31,7 @@ jobs:
   android:
     name: Amethyst Java (${{ matrix.platform }})
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -71,7 +71,31 @@ jobs:
           SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
           test -x "$SDKMANAGER"
           "$SDKMANAGER" --version
-          "$SDKMANAGER" --sdk_root="$SDK" 'platforms;android-37' 'build-tools;36.0.0' 'ndk;27.3.13750724'
+          (set +o pipefail; yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null)
+          "$SDKMANAGER" --sdk_root="$SDK" --list > "$RUNNER_TEMP/hvmc-sdk-packages.txt"
+          # SDK 37 uses the package ID android-37.0 on newer SDK managers.
+          # Use the actual advertised package instead of hard-coding android-37.
+          has_package() { awk -F'|' -v wanted="$1" '{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1); if ($1==wanted) found=1} END{exit !found}' "$RUNNER_TEMP/hvmc-sdk-packages.txt"; }
+          if has_package 'platforms;android-37.0'; then
+            PLATFORM='platforms;android-37.0'
+          elif has_package 'platforms;android-37'; then
+            PLATFORM='platforms;android-37'
+          elif has_package 'platforms;android-36'; then
+            PLATFORM='platforms;android-36'
+            echo "::warning::SDK 37 unavailable; compiling with installed stable API 36 (targetSdk remains 34)."
+            sed -i 's/compileSdk = 37/compileSdk = 36/' upstream/app_pojavlauncher/build.gradle
+            grep -q 'compileSdk = 36' upstream/app_pojavlauncher/build.gradle
+          else
+            echo "::error::Neither Android SDK 37 nor 36 is available."
+            exit 1
+          fi
+          "$SDKMANAGER" --sdk_root="$SDK" --install "$PLATFORM" 'build-tools;36.0.0' 'ndk;27.3.13750724'
+          test -s "$SDK/platforms/${PLATFORM#platforms;}/android.jar"
+          if [[ "$PLATFORM" == 'platforms;android-37.0' && ! -e "$SDK/platforms/android-37" ]]; then
+            ln -s android-37.0 "$SDK/platforms/android-37"
+          fi
+          test -x "$SDK/build-tools/36.0.0/apksigner"
+          test -d "$SDK/ndk/27.3.13750724"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
       - uses: dawidd6/action-download-artifact@v9
@@ -86,12 +110,15 @@ jobs:
         with:
           validate-wrappers: false
           gradle-version: '9.6.1'
-      - name: Compile Amethyst Java preview
+      - name: Generate language resources
         working-directory: upstream
-        run: |
-          ./scripts/languagelist_updater.sh
-          gradle --no-daemon :app_pojavlauncher:assembleDebug
+        run: ./scripts/languagelist_updater.sh
+      - name: Compile Amethyst Java preview
+        if: github.event_name != 'workflow_dispatch' || (!inputs.build_signed_android && !inputs.publish_verified_android)
+        working-directory: upstream
+        run: gradle --no-daemon :app_pojavlauncher:assembleDebug
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'workflow_dispatch' || (!inputs.build_signed_android && !inputs.publish_verified_android)
         with:
           name: HVMC-Amethyst-${{ matrix.platform }}-preview
           path: upstream/app_pojavlauncher/build/outputs/apk/debug/*.apk
@@ -104,7 +131,23 @@ jobs:
           HVMC_ANDROID_STORE_PASSWORD: ${{ secrets.HVMC_ANDROID_STORE_PASSWORD }}
           HVMC_ANDROID_KEY_ALIAS: ${{ secrets.HVMC_ANDROID_KEY_ALIAS }}
           HVMC_ANDROID_KEY_PASSWORD: ${{ secrets.HVMC_ANDROID_KEY_PASSWORD }}
+          LEGACY_KEYSTORE_B64: ${{ secrets.HVMC_KEYSTORE_BASE64 }}
+          LEGACY_STORE_PASSWORD: ${{ secrets.HVMC_KEYSTORE_PASSWORD }}
+          LEGACY_KEY_ALIAS: ${{ secrets.HVMC_KEY_ALIAS }}
+          LEGACY_KEY_PASSWORD: ${{ secrets.HVMC_KEY_PASSWORD }}
+          PLATFORM: ${{ matrix.platform }}
+          ASSET: ${{ matrix.asset }}
         run: |
+          # Reuse the complete existing signing-secret set; never generate a new
+          # key or replace the signing identity of an existing installation.
+          if [[ -z "$KEYSTORE_B64" || -z "$HVMC_ANDROID_STORE_PASSWORD" || -z "$HVMC_ANDROID_KEY_ALIAS" || -z "$HVMC_ANDROID_KEY_PASSWORD" ]]; then
+            if [[ -n "$LEGACY_KEYSTORE_B64" && -n "$LEGACY_STORE_PASSWORD" && -n "$LEGACY_KEY_ALIAS" ]]; then
+              KEYSTORE_B64="$LEGACY_KEYSTORE_B64"
+              export HVMC_ANDROID_STORE_PASSWORD="$LEGACY_STORE_PASSWORD"
+              export HVMC_ANDROID_KEY_ALIAS="$LEGACY_KEY_ALIAS"
+              export HVMC_ANDROID_KEY_PASSWORD="${LEGACY_KEY_PASSWORD:-$LEGACY_STORE_PASSWORD}"
+            fi
+          fi
           if [[ -z "$KEYSTORE_B64" || -z "$HVMC_ANDROID_STORE_PASSWORD" || -z "$HVMC_ANDROID_KEY_ALIAS" || -z "$HVMC_ANDROID_KEY_PASSWORD" ]]; then
             echo "::warning::HVMC production signing secrets are not configured."
             if [[ "${{ inputs.publish_verified_android }}" == "true" ]]; then exit 1; fi
@@ -117,8 +160,12 @@ jobs:
           (cd upstream; gradle --no-daemon :app_pojavlauncher:assembleRelease)
           mkdir -p dist
           cp upstream/app_pojavlauncher/build/outputs/apk/release/app_pojavlauncher-release.apk dist/${{ matrix.asset }}
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify dist/${{ matrix.asset }}
-          (cd dist; sha256sum ${{ matrix.asset }} > ${{ matrix.asset }}.sha256)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "dist/$ASSET"
+          VERSION=$(tr -d '[:space:]' < hvmc/version.txt)
+          BADGING=$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "dist/$ASSET")
+          grep -F "package: name='nl.hvmc.$PLATFORM'" <<< "$BADGING"
+          grep -F "versionName='$VERSION'" <<< "$BADGING"
+          (cd dist; sha256sum "$ASSET" > "$ASSET.sha256"; sha256sum -c "$ASSET.sha256")
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - name: Store signed installation candidate
         if: steps.signed.outputs.ready == 'true'
@@ -136,7 +183,10 @@ jobs:
 
   ios:
     name: Amethyst Java (iOS device build)
-    runs-on: macos-15
+    # The arm64 macos-15 jobs repeatedly timed out before runner assignment;
+    # Intel runners can cross-compile arm64 iPhoneOS binaries with Xcode.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
     permissions:
       contents: write
     steps:
@@ -167,6 +217,8 @@ jobs:
           brew install make ldid llvm coreutils
           export PATH="$(brew --prefix llvm)/bin:$PATH"
           "$JAVA_HOME/bin/javac" -version
+          xcrun --sdk iphoneos --show-sdk-path
+          cmake --version
           # Packaging and dSYM generation both touch Payload; do not race them.
           gmake -j"$(sysctl -n hw.ncpu)" package PLATFORM=2 RELEASE=1 BOOTJDK="$JAVA_HOME/bin"
       - name: Package named sideload candidate and checksum
@@ -177,13 +229,28 @@ jobs:
           test -s "$IPA"
           mkdir -p dist-ios
           cp "$IPA" dist-ios/HVMC-iOS-sideload.ipa
-          (cd dist-ios; shasum -a 256 HVMC-iOS-sideload.ipa > HVMC-iOS-sideload.ipa.sha256)
+          # Check that this is the expected device bundle, not a simulator or
+          # unrelated Amethyst package. Sideload signing remains device-specific.
+          python3 - "$VERSION" <<'PY'
+          import plistlib, sys, zipfile
+          with zipfile.ZipFile("dist-ios/HVMC-iOS-sideload.ipa") as z:
+              assert z.testzip() is None, "Corrupt IPA"
+              manifests = [p for p in z.namelist() if p.startswith("Payload/") and p.endswith(".app/Info.plist") and p.count("/") == 2]
+              assert len(manifests) == 1, "Missing app bundle manifest"
+              info = plistlib.loads(z.read(manifests[0]))
+              assert info["CFBundleIdentifier"] == "nl.hvmc.ios"
+              assert info["CFBundleShortVersionString"] == sys.argv[1]
+              if "CFBundleSupportedPlatforms" in info:
+                  assert "iPhoneOS" in info["CFBundleSupportedPlatforms"]
+              assert manifests[0].rsplit("/", 1)[0] + "/" + info["CFBundleExecutable"] in z.namelist()
+          PY
+          (cd dist-ios; shasum -a 256 HVMC-iOS-sideload.ipa > HVMC-iOS-sideload.ipa.sha256; shasum -a 256 -c HVMC-iOS-sideload.ipa.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: HVMC-Amethyst-iOS-sideload-candidate
           path: dist-ios/*
           if-no-files-found: error
-      - name: Publish explicitly accepted sideload package
+      - name: Publish labelled iOS sideload package
         if: github.event_name == 'workflow_dispatch' && inputs.publish_ios_sideload
         env:
           GH_TOKEN: ${{ github.token }}

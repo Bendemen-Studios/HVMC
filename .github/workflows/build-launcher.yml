@@ -311,6 +311,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Cross-platform release asset build could not be started for $tag."
           }
-          gh workflow run mobile-release.yml --ref main -f release_tag=$tag
+          gh workflow run mobile-release.yml --ref main -f release_tag=$tag -f build_signed_android=true -f publish_verified_android=true -f publish_ios_sideload=true
           if ($LASTEXITCODE -ne 0) { throw "Mobile release build could not be started for $tag." }
 

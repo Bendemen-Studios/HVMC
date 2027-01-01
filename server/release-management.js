@@ -207,13 +207,24 @@ async function fetchGitHubCandidates(channel, query = '', filters = {}) {
   return items;
 }
 
-// Only a deliberate change to a lower launcher version authorizes downgrades.
+// Compare launcher major/minor numerically. A lower centrally selected version
+// can be explicitly enforced even if the previous central version is identical.
 export function isLauncherDowngrade(previous, next) {
   const pattern = /^\d+\.\d+$/;
   if (!pattern.test(previous || '') || !pattern.test(next || '')) return false;
   const [a,b] = previous.split('.').map(Number);
   const [c,d] = next.split('.').map(Number);
   return c < a || (c === a && d < b);
+}
+
+// Explicit pinning lets a school administrator correct PCs that accidentally
+// installed something newer, even if the central selection never changed.
+// Automatic fleet upgrades never use this path.
+export function allowLauncherDowngradeOnPublish(channel, previous, next, explicit) {
+  if (channel !== 'launcher') return false;
+  if (explicit === true) return true;
+  if (explicit === false) return false;
+  return isLauncherDowngrade(previous, next);
 }
 
 // Explicit, one-shot fleet upgrade for the VPS administrator. This never runs
@@ -450,7 +461,12 @@ export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch
     const id = Number(req.params.id);
     const candidate = db.prepare('SELECT * FROM release_versions WHERE id=?').get(id);
     if (!candidate) return res.status(404).json({ error: 'Release niet gevonden.' });
-    if (!['pending','superseded'].includes(candidate.status))
+    const explicit = req.body?.allowDowngrade;
+    if (explicit !== undefined && typeof explicit !== 'boolean')
+      return res.status(400).json({ error: 'allowDowngrade moet een boolean zijn.' });
+    const isCurrent = () => db.prepare('SELECT current_release_id FROM release_channels WHERE channel=?').get(candidate.channel)?.current_release_id === id;
+    const repin = candidate.channel === 'launcher' && candidate.status === 'published' && explicit === true && isCurrent();
+    if (!repin && !['pending','superseded'].includes(candidate.status))
       return res.status(409).json({ error: 'Deze release kan niet worden gepubliceerd.' });
     try {
       await validateGitHubRelease({ channel: candidate.channel, version: candidate.version, sourceRef: candidate.source_ref, contentFolder: candidate.content_folder || undefined });
@@ -460,14 +476,20 @@ export function registerReleaseManagement(app, db, { requireAdmin, downloadFetch
     }
     const publish = db.transaction(() => {
       const previous = db.prepare('SELECT c.current_release_id,r.version FROM release_channels c LEFT JOIN release_versions r ON r.id=c.current_release_id WHERE c.channel=?').get(candidate.channel);
-      const allowDowngrade = candidate.channel === 'launcher' && isLauncherDowngrade(previous?.version,candidate.version) ? 1 : 0;
+      const fresh = db.prepare('SELECT status FROM release_versions WHERE id=?').get(id);
+      // Recheck the selection after GitHub validation, before changing it.
+      if (!fresh || (!['pending','superseded'].includes(fresh.status) &&
+          !(repin && fresh.status === 'published' && previous?.current_release_id === id)))
+        return false;
+      const allowDowngrade = allowLauncherDowngradeOnPublish(candidate.channel, previous?.version, candidate.version, explicit) ? 1 : 0;
       if (previous?.current_release_id && previous.current_release_id !== id)
         db.prepare("UPDATE release_versions SET status='superseded' WHERE id=? AND status='published'").run(previous.current_release_id);
       const publishedAt = new Date().toISOString();
       db.prepare("UPDATE release_versions SET status='published',published_at=? WHERE id=?").run(publishedAt,id);
       db.prepare('UPDATE release_channels SET current_release_id=?,allow_downgrade=? WHERE channel=?').run(id,allowDowngrade,candidate.channel);
+      return true;
     });
-    publish.immediate();
+    if (!publish.immediate()) return res.status(409).json({ error: 'De releaseselectie is gewijzigd. Probeer opnieuw.' });
     res.json({ ok: true, id, channel: candidate.channel, publishedAt: new Date().toISOString() });
   });
 

@@ -190,6 +190,7 @@ Geen actieve lease.|No active lease.
 Geen accounts gevonden voor dit filter.|No accounts found for this filter.
 Geen opmerkingen.|No notes.
 Huidige versie|Current version
+Huidige versie afdwingen|Enforce current version
 Instellen als huidige versie|Set as current version
 Afkeuren|Reject
 Legacy: niet geschikt voor automatische updates|Legacy: unsuitable for automatic updates
@@ -221,6 +222,7 @@ Kies launcher v3.81 of hoger; oudere versies veroorzaken update-lussen.|Select l
 Geen geldig versienummer gevonden.|No valid version number found.
 Vul versie en bron in.|Enter version and source.
 Deze release goedkeuren en beschikbaar maken voor alle HVMC-launchers?|Approve this release and make it available to all HVMC launchers?
+Deze release goedkeuren en beschikbaar maken voor alle HVMC-launchers? Bij een handmatig gekozen launcherversie worden ook nieuwere pc’s teruggezet.|Approve this release for all HVMC launchers? Manually selecting a launcher version also rolls newer PCs back to the selected version.
 Release goedgekeurd en gepubliceerd.|Release approved and published.
 Deze conceptrelease afkeuren?|Reject this draft release?
 Microsoft-koppeling gestart.|Microsoft linking started.
